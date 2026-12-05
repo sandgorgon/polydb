@@ -3,7 +3,7 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
-## Unreleased
+## 1.0.2 (2026-12-05)
 
 ### Added
 
