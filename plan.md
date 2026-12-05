@@ -78,7 +78,7 @@ The language has these parts: definitions (kinds, formats, indexes), data change
 - `github.com/sandgorgon/9auth` (v0.2.0+): TLS identities, key login and server pinning
 
 Nothing else.
-**Go version:** 1.26 or later (required by both libraries). Development uses Go 1.27.4.
+**Go version:** 1.26 or later (required by both libraries); PolyDB supports the two most recent Go releases, as Go itself does (decided 2026-12-05). Development uses Go 1.27.4; CI tests Go 1.26 and 1.27.
 **Platforms:** Linux and macOS only. Windows isn't supported.
 
 ```

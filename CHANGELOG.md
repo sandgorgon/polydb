@@ -3,6 +3,14 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
+## Unreleased
+
+### Added
+
+- Continuous integration: `go vet` and the full test suite with the
+  race detector run on Go 1.26 and Go 1.27 for every push to `master`
+  and every pull request.
+
 ## 1.0.1 (2026-12-05)
 
 ### Fixed

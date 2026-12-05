@@ -15,14 +15,20 @@ concurrency:
 
 jobs:
   test:
-    name: vet and race tests
+    name: vet and race tests (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two most recent Go releases, as Go itself supports
+        # (docs/compatibility.md).
+        go: ['1.26', '1.27']
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
       - name: go vet
         run: go vet ./...
       - name: go test -race
