@@ -507,7 +507,10 @@ Everything between `begin` and `commit` happens together, or not at
 all. `rollback` cancels. If anything fails inside a transaction, the
 rest is refused until you `rollback`; the shell's prompt shows `!` to
 remind you. If another session changed the same data meanwhile,
-`commit` fails with `conflict`: run the transaction again.
+`commit` fails with `conflict`: run the transaction again. Only
+changes to the same data conflict, not reads; the FAQ shows how to
+keep a rule that spans several entities
+([write skew](faq.md#two-transactions-each-kept-a-rule-but-together-they-broke-it)).
 
 ## Parameters
 

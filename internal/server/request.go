@@ -25,8 +25,14 @@ const batchSize = 64 << 10
 // blobChunk is the most data one BLOB_DATA message carries.
 const blobChunk = 256 << 10
 
+// testHook, if set, runs before each request (tests use it to panic).
+var testHook func(m wire.Message)
+
 // serve runs one request on its stream.
 func (c *conn) serve(st *stream, m wire.Message) {
+	if testHook != nil {
+		testHook(m)
+	}
 	var err error
 	switch m := m.(type) {
 	case *wire.Query:

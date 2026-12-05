@@ -3,6 +3,23 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
+## Unreleased
+
+### Fixed
+
+- **A bug in one request no longer stops the server.** A request that
+  panics now gets an `internal` error, the panic is logged with its
+  stack and the query, and only that client's connection closes (after
+  its other requests finish, with GOAWAY code `internal`). Before, it
+  stopped the whole server.
+
+### Documentation
+
+- The FAQ explains *write skew*: two transactions that each keep a
+  rule across several entities can both commit and break it together.
+  It shows which rules PolyDB protects and how to protect your own.
+  Concepts and the Rhizome tour link to it.
+
 ## 1.0.0 (2026-11-25)
 
 The first release. Everything below is new.

@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"os/user"
 	"path/filepath"
@@ -723,4 +726,55 @@ func TestConnectionAndRequestLimits(t *testing.T) {
 	if _, e, _ := collect(t, ch); e != nil {
 		t.Errorf("lowering max_memory by a request option: %v", e)
 	}
+}
+
+// A request that panics gets an internal error and the panic is logged;
+// the server keeps serving, and the connection closes after it.
+func TestRequestPanic(t *testing.T) {
+	var logged bytes.Buffer
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewTextHandler(&lockedWriter{w: &logged, mu: &logMu}, nil))
+	ts := startServer(t, Config{Logger: logger}, "tls")
+	testHook = func(m wire.Message) {
+		if q, ok := m.(*wire.Query); ok && q.Text == "show databases; // boom" {
+			panic("boom")
+		}
+	}
+	t.Cleanup(func() { testHook = nil })
+
+	c := admin(t, ts)
+	_, e := c.query("show databases; // boom", nil, nil)
+	if e == nil || e.Code != "internal" {
+		t.Fatalf("error: %+v", e)
+	}
+	var away *wire.GoAway
+	for m := range c.control {
+		if g, ok := m.(*wire.GoAway); ok {
+			away = g
+		}
+	}
+	if away == nil || away.Code != "internal" {
+		t.Errorf("goaway: %+v", away)
+	}
+	logMu.Lock()
+	out := logged.String()
+	logMu.Unlock()
+	for _, want := range []string{"a request panicked", "panic=boom", "show databases; // boom", "recoverRequest"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+	// Other clients are unaffected.
+	admin(t, ts).mustQuery(`show databases`)
+}
+
+type lockedWriter struct {
+	w  io.Writer
+	mu *sync.Mutex
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

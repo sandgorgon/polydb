@@ -196,7 +196,10 @@ Every statement outside `begin … commit` is its own small transaction.
 Inside one, you see the database as it was when the transaction began,
 plus your own changes. If two transactions change the same data at
 once, the second to commit fails with a `conflict` error and can simply
-be run again.
+be run again. Transactions that only *read* the same data don't
+conflict, so a rule your application checks across several entities
+needs a little care: see
+[write skew](faq.md#two-transactions-each-kept-a-rule-but-together-they-broke-it).
 
 ## History
 

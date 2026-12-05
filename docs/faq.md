@@ -89,6 +89,38 @@ Another session changed the same data since your transaction began.
 Nothing of yours was written. Run the transaction again; from Go,
 `polydb.RetryTx` does that automatically.
 
+### Two transactions each kept a rule, but together they broke it
+
+Say at least one doctor must stay on call. Two transactions each
+count the doctors on call, see two, and each takes a *different*
+doctor off call. Neither changed what the other changed, so both
+commit, and now nobody is on call.
+
+This is called *write skew*. A transaction reads the database as it
+was when it began, and `commit` only checks for changes to the same
+data, not for changes to data the transaction merely read. The rules
+PolyDB keeps itself are safe: unique fields, references to entities
+that must exist, a relation's maximum, and what blocks a delete. Rules
+your application checks with its own queries are not.
+
+The fix is to make transactions that depend on the same rule write
+one shared entity, so the second to commit gets `conflict` and runs
+again, this time seeing the first one's change:
+
+```rhizome
+define kind Doctor { name: text, on_call: bool };
+define kind Rota { changes: int };
+create Doctor @ana { name: "Ana", on_call: true };
+create Doctor @ben { name: "Ben", on_call: true };
+create Rota @rota { changes: 0 };
+
+begin;
+update @rota set changes += 1;   // every change to who's on call does this
+find Doctor d | where d.on_call | show count() as on_call;
+update @ana set on_call = false; // only if on_call was more than 1
+commit;
+```
+
 ## Data and performance
 
 ### A query is slow

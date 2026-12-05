@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -421,6 +423,7 @@ func (c *conn) start(id uint32, m wire.Message) error {
 	go func() {
 		defer c.srv.wg.Done()
 		defer c.finish(st)
+		defer c.recoverRequest(st, m)
 		if body != nil {
 			c.serveUpload(st, m.(*wire.BlobWrite), body)
 			return
@@ -429,6 +432,40 @@ func (c *conn) start(id uint32, m wire.Message) error {
 	}()
 	return nil
 }
+
+// recoverRequest stops a panic in a request from taking the whole server
+// down: it logs the panic with its stack, answers the request with an
+// internal error if it hasn't ended yet, and closes the connection after
+// its other requests, since the session's state can't be trusted after
+// a request was cut short. Deferred calls in the request (its
+// transaction's and statement's cleanup) have run by then.
+func (c *conn) recoverRequest(st *stream, m wire.Message) {
+	p := recover()
+	if p == nil {
+		return
+	}
+	attrs := []any{"conn", c.id.String(), "remote", c.remote, "stream", st.id,
+		"request", fmt.Sprintf("%T", m), "panic", fmt.Sprint(p), "stack", string(debug.Stack())}
+	if q, ok := m.(*wire.Query); ok {
+		text := q.Text
+		if len(text) > maxLoggedQuery {
+			text = text[:maxLoggedQuery] + "…"
+		}
+		attrs = append(attrs, "query", text)
+	}
+	c.srv.cfg.Logger.Error("a request panicked; please report this bug", attrs...)
+	c.mu.Lock()
+	ended := st.released
+	c.mu.Unlock()
+	if !ended {
+		c.send(st, &wire.Error{Code: "internal", Message: "the server hit a bug running this request; the error is in its log",
+			StatementIndex: -1}, true)
+	}
+	c.goAway("internal", "the server hit a bug; the connection closes after the requests in progress")
+}
+
+// maxLoggedQuery is how much of a request's text a panic report logs.
+const maxLoggedQuery = 4 << 10
 
 // release frees a stream's place under MaxStreams. The stream stays
 // open (for going away and idle timeouts) until finish.
