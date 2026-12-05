@@ -166,6 +166,50 @@ func TestFaultInjection(t *testing.T) {
 	}
 }
 
+// keepAll is a random source for Mem.Crash that keeps every unsynced
+// byte: IntN(n) returns n-1.
+type keepAll struct{}
+
+func (keepAll) Uint64() uint64 { return ^uint64(0) }
+
+// TestManifestSyncFailure fails each sync of the manifest once, then
+// crashes keeping what the failed sync didn't make durable. The edit it
+// held may have reached the disk, so the tables it lists must still be
+// there: a flush or compaction whose edit failed must not delete them.
+func TestManifestSyncFailure(t *testing.T) {
+	const batches = 150
+	dry := vfs.NewFaulty(vfs.NewMem())
+	runFaulty(t, dry, wal.Durable, 1, batches)
+	total := dry.Ops()
+	tested := 0
+	for at := int64(1); at <= total; at++ {
+		mem := vfs.NewMem()
+		fs := vfs.NewFaulty(mem)
+		fs.FailAt(at, false)
+		states, acked := runFaulty(t, fs, wal.Durable, 1, batches)
+		failed := fs.Failed()
+		if len(failed) == 0 || !strings.HasPrefix(failed[0], "sync /db/manifest/") {
+			continue
+		}
+		tested++
+		what := fmt.Sprintf("failing operation %d (%v)", at, failed)
+		o := tiny(mem.Crash(rand.New(keepAll{})))
+		s, err := Open(o)
+		if err != nil {
+			t.Fatalf("%s: reopen: %v", what, err)
+		}
+		got := fingerprint(t, s)
+		if got != states[acked] && (acked+1 >= len(states) || got != states[acked+1]) {
+			t.Fatalf("%s: %d batches acknowledged; recovered state matches no allowed state", what, acked)
+		}
+		closeWithin(t, s, what)
+	}
+	if tested < 5 {
+		t.Fatalf("only %d runs failed a manifest sync", tested)
+	}
+	t.Logf("%d runs failed a manifest sync", tested)
+}
+
 // FuzzRecovery turns bytes into a script of writes, flushes, compactions
 // and crashes with torn writes, and checks every recovery against a
 // model.

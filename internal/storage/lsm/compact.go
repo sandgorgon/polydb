@@ -131,6 +131,16 @@ func (o *outputs) close() error {
 	return nil
 }
 
+// forget closes the tables made, keeping their files, for an edit that
+// failed after it may have reached the manifest (see logAndApply).
+func (o *outputs) forget() {
+	for _, m := range o.made {
+		if m.r != nil {
+			m.r.Close()
+		}
+	}
+}
+
 // abandon removes whatever was written.
 func (o *outputs) abandon() {
 	if o.w != nil {
@@ -189,8 +199,10 @@ func (s *Store) flush(imm *memtable) error {
 	for _, m := range o.made {
 		e.added = append(e.added, describe(0, m))
 	}
-	if err := s.logAndApply(e, o.made, imm); err != nil {
-		o.abandon()
+	if installed, err := s.logAndApply(e, o.made, imm); err != nil {
+		if !installed {
+			o.forget()
+		}
 		return err
 	}
 	for _, m := range o.made {
@@ -289,7 +301,8 @@ func (s *Store) compact(c *compaction) error {
 	if len(c.inputs[0]) == 1 && len(c.inputs[1]) == 0 && !c.force {
 		t := c.inputs[0][0]
 		e.added = []addedTable{describe(c.out(), t)}
-		return s.logAndApply(e, []*tableMeta{t}, nil)
+		_, err := s.logAndApply(e, []*tableMeta{t}, nil)
+		return err
 	}
 
 	snaps := s.snapshotList()
@@ -372,8 +385,10 @@ func (s *Store) compact(c *compaction) error {
 	for _, m := range o.made {
 		s.compactBytes.Add(m.size)
 	}
-	if err := s.logAndApply(e, o.made, nil); err != nil {
-		o.abandon()
+	if installed, err := s.logAndApply(e, o.made, nil); err != nil {
+		if !installed {
+			o.forget()
+		}
 		return err
 	}
 	return nil

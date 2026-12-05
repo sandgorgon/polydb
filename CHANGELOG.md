@@ -3,6 +3,18 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
+## Unreleased
+
+### Fixed
+
+- **A database could fail to open after a disk error.** If syncing
+  the storage manifest failed while a flush or compaction recorded its
+  new tables, PolyDB deleted those tables even though the record could
+  still reach the disk. The next start then failed with "table … file
+  does not exist". The tables are now kept, and startup removes any
+  that the manifest doesn't list. Found by the fault-injection test in
+  the new CI; a new test covers every failed manifest sync.
+
 ## 1.0.2 (2026-12-05)
 
 ### Added

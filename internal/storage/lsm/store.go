@@ -330,18 +330,27 @@ func (s *Store) writeSnapshot() error {
 // logAndApply records an edit in the manifest and installs the version
 // it makes. added are the tables the edit adds, in order; flushed is the
 // memtable a flush wrote, which readers stop seeing.
-func (s *Store) logAndApply(e *edit, added []*tableMeta, flushed *memtable) error {
+//
+// installed reports whether the version was installed, which happens
+// once the edit is durable; an error after that (rewriting the manifest)
+// leaves it installed. When the edit couldn't be made durable it may
+// still have reached the manifest, so the caller must keep the tables
+// it adds on disk: the next Open removes them if the manifest doesn't
+// list them.
+func (s *Store) logAndApply(e *edit, added []*tableMeta, flushed *memtable) (installed bool, err error) {
 	s.vmu.Lock()
 	defer s.vmu.Unlock()
+	flushedSeq, logNum := s.flushedSeq, s.logNum
 	if flushed != nil {
-		s.flushedSeq = max(s.flushedSeq, flushed.maxSeq)
-		s.logNum = max(s.logNum, flushed.logSeg)
+		flushedSeq = max(flushedSeq, flushed.maxSeq)
+		logNum = max(logNum, flushed.logSeg)
 	}
-	e.nextFile, e.flushedSeq, e.logNum = s.nextFile.Load(), s.flushedSeq, s.logNum
+	e.nextFile, e.flushedSeq, e.logNum = s.nextFile.Load(), flushedSeq, logNum
 	rec := e.encode()
 	if err := s.manifest.Append(rec); err != nil {
-		return err
+		return false, err
 	}
+	s.flushedSeq, s.logNum = flushedSeq, logNum
 	s.editBytes += len(rec)
 
 	kept := map[uint64]bool{}
@@ -371,9 +380,9 @@ func (s *Store) logAndApply(e *edit, added []*tableMeta, flushed *memtable) erro
 	old.unref()
 	notify(s.compactCh)
 	if s.editBytes > manifestRewrite {
-		return s.writeSnapshot()
+		return true, s.writeSnapshot()
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Store) flusher() {
