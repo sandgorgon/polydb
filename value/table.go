@@ -268,6 +268,29 @@ func (c *Column) cell(s string, present bool) (Value, error) {
 	return Conform(v, c.Type)
 }
 
+// ParseLiteral reads text as a time, date, duration or id, the way a text
+// literal written to a field of that type is read (spec/types.md §10.1):
+// RFC 3339 times, YYYY-MM-DD dates, Go-style durations (1h30m) and IDs in
+// their 26-character form, with nothing around them. Other types are an
+// error.
+func ParseLiteral(s string, t *Type) (Value, error) {
+	switch t.Code {
+	case CodeTime:
+		return ParseTime(s)
+	case CodeDate:
+		return ParseDate(s)
+	case CodeDuration:
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return nil, err
+		}
+		return Duration(d), nil
+	case CodeID:
+		return ParseID(s)
+	}
+	return nil, fmt.Errorf("text can't be read as %s", t)
+}
+
 // ParseText reads text as a value of a scalar type: a number, bool, date,
 // time, duration, id or text (any reads as text). Surrounding spaces are
 // ignored except for text.

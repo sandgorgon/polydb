@@ -314,6 +314,8 @@ define format invoice : json "Customer invoice" {
 }
 ```
 
+A format based on json reads strings and arrays as its shape declares them: `"2026-12-08"` in a `date` field is a date, an array in a `set` field a set (types.md §6.2).
+
 **Table formats** (decided 2026-11-22) are derived formats on `csv` or `tsv`. Their fields describe the *columns* of each row, and the option `header` says the first line names the columns:
 
 ```
@@ -616,7 +618,7 @@ A planner chooses how a `find` over kinds finds its rows. Plans change speed, ne
 - **CSV/TSV:** in a plain `doc<csv>`, `->[2]->[0]` is row 2, column 0, and a name step is an error. In a table format with a header, each row is a map from column name to text, so `->[0]->email` works. With declared columns each row is a record of typed values.
 - **Result types:**
   - For a **base format** the result is `any`. Its type is checked at run time.
-  - For a **derived format based on json**, and for a **table format**, the result has the type declared in the format's shape. For `doc<invoice>`, `->total` is `decimal(12,2)` and `->lines->[0]->qty` is `int`, so type errors are reported before the query runs, and a step the shape doesn't declare is an error. Derived formats on other bases give `any`, because their steps (child elements, rows) don't follow the shape's fields.
+  - For a **derived format based on json**, and for a **table format**, the result has the type declared in the format's shape. For `doc<invoice>`, `->total` is `decimal(12,2)` and `->lines->[0]->qty` is `int`, and for a `date` field the step gives a date, since the format read the JSON string as one (types.md §6.2), so type errors are reported before the query runs, and a step the shape doesn't declare is an error. Derived formats on other bases give `any`, because their steps (child elements, rows) don't follow the shape's fields.
 - Paths in `define index` (`config->server->port`) use the same rules.
 
 ### 8.7 Full-text search

@@ -5,6 +5,19 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ## 1.1.0 (unreleased)
 
+### Added
+
+- **Formats based on json read values as their fields declare them.**
+  A JSON string in a `date`, `time`, `duration` or `id` field is read as
+  that type, written as the text literal would be (`"2026-12-08"`,
+  `"1h30m"`), and a JSON array in a `set` field as a set. Before, no
+  document could fill such a field. So `f.src->retrieved` is a date that
+  compares with `d"2026-12-01"`. A string in another form is an error
+  that names the field. Stored text is unchanged, and documents that
+  were valid before read the same.
+- `define format` on json warns about fields JSON has no form for
+  (`bytes`, `ref`, `image`, …), which a document can only leave out.
+
 ### Changed
 
 - **Faster queries that follow relations or search text.** Results

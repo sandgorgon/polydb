@@ -5,7 +5,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"time"
 
 	"github.com/sandgorgon/polydb/value"
 )
@@ -1016,17 +1015,8 @@ func (c *checker) convertLit(l *Lit, dst *value.Type) (bool, error) {
 	case value.Text:
 		s := v.Go()
 		switch d.Code {
-		case value.CodeTime:
-			out, err = value.ParseTime(s)
-		case value.CodeDate:
-			out, err = value.ParseDate(s)
-		case value.CodeDuration:
-			var dur time.Duration
-			if dur, err = time.ParseDuration(s); err == nil {
-				out = value.Duration(dur)
-			}
-		case value.CodeID:
-			out, err = value.ParseID(s)
+		case value.CodeTime, value.CodeDate, value.CodeDuration, value.CodeID:
+			out, err = value.ParseLiteral(s, d) // as json formats read them too
 		case value.CodeDoc:
 			f, ok := value.Format(nil), false
 			if c.env.Catalog != nil {

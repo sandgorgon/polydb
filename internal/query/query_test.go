@@ -448,3 +448,26 @@ func TestManyHandles(t *testing.T) {
 		t.Errorf("unknown handle: %v", err)
 	}
 }
+
+// A json format reads strings and arrays as the types its shape declares
+// (spec/types.md §6.2), so a date in a document is a date in queries; a
+// shape place JSON can't express is warned about when it is defined.
+func TestJSONFormatDeclaredTypes(t *testing.T) {
+	s := newSession(t)
+	s.run(`define format source : json { url: text, retrieved: date, tags: set<text>, took: duration? };
+		define kind Fact { claim: text, src: doc<source> }`)
+	s.run(`create Fact { claim: "a", src: "{\"url\": \"u\", \"retrieved\": \"2026-12-08\", \"tags\": [\"y\", \"x\", \"y\"]}" }`)
+	s.want(`find Fact f | show f.src->retrieved, f.src->retrieved > d"2026-12-01", f.src->tags, f.src->took`,
+		`d"2026-12-08" | true | {"x", "y"} | null`)
+	s.wantErr(`create Fact { claim: "b", src: "{\"url\": \"u\", \"retrieved\": \"Dec 8\", \"tags\": []}" }`,
+		"type", `record field "retrieved": invalid date "Dec 8"`)
+	res, err := s.exec(`define format photo : json { caption: text, data: bytes? }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Msg, "JSON has no form for data: bytes") {
+		t.Errorf("warnings: %v", res.Warnings)
+	}
+	s.run(`define kind Pic { p: doc<photo> }; create Pic { p: "{\"caption\": \"c\"}" }`)
+	s.want(`find Pic x | show x.p->caption`, `"c"`)
+}
