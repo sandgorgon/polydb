@@ -280,7 +280,7 @@ define relation knows from Person to Person "Personal acquaintance" {
 define relation located_in from any to City;
 ```
 - `from` and `to` take a kind name, `any`, or `field` (meaning the relation must start or end on a field rather than an entity).
-- Properties use the same field syntax and options as kinds.
+- Properties use the same field syntax and options as kinds, except `unique`. A `default` is used when `relate` doesn't give the property, and `alter relation … add` with a default gives it to existing relations, as `alter kind … add` does for entities.
 
 **Relation options** (after the `from … to …` part):
 

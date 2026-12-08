@@ -50,7 +50,7 @@ func ValidateFieldDef(fd *FieldDef, ctx FieldContext) error {
 			return fmt.Errorf("field %s: unique needs a keyable type, not %s", fd.Name, fd.Type)
 		}
 	}
-	if fd.Default != "" && ctx != KindField && ctx != FormatField {
+	if fd.Default != "" && ctx != KindField && ctx != RelationProp && ctx != FormatField {
 		return what("default")
 	}
 	if (fd.Column != nil || fd.DefaultValue != nil) && ctx != FormatField {

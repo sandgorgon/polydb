@@ -152,8 +152,19 @@ func (tx *Tx) relationProps(rt *model.RelationType, props Fields) (value.Map, er
 		}
 		vals[name] = c
 	}
-	for _, p := range rt.Props {
-		if _, ok := vals[p.Name]; !ok && !p.Type.Nullable() {
+	for i := range rt.Props {
+		p := &rt.Props[i]
+		if _, ok := vals[p.Name]; ok {
+			continue
+		}
+		switch {
+		case p.Default != "":
+			v, err := tx.evalDefault(p)
+			if err != nil {
+				return value.Map{}, err
+			}
+			vals[p.Name] = v
+		case !p.Type.Nullable():
 			return value.Map{}, errorf(CodeConstraint, "relation %s needs property %s", rt.Name, p.Name)
 		}
 	}
