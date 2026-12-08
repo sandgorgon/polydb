@@ -34,10 +34,9 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 		f := model.Format{Name: s.Name, Base: s.Base, Doc: str(s.Doc), Header: s.Header}
 		if f.Fields, err = x.fieldDefs(s.Fields); err == nil {
 			_, err = x.tx.DefineFormat(f)
-			if err == nil && f.Base == "json" {
-				for _, w := range value.JSONUnreadable(f.Shape()) {
-					warns = append(warns, &lang.Error{Pos: s.Position(), Code: "warning",
-						Msg: "format " + f.Name + ": JSON has no form for " + w + ", so documents can only leave it out"})
+			if err == nil {
+				if df, ok := x.tx.Catalog().Format(f.Name); ok {
+					warns = x.warn(warns, s, value.JSONFormatProblems(df), "")
 				}
 			}
 		}
@@ -68,6 +67,16 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 		return nil, fail(s, err)
 	}
 	x.graph.reset()
+	switch s := s.(type) {
+	case *lang.DefineKind:
+		warns = x.docWarnings(warns, s, s.Name, s.Fields...)
+	case *lang.AlterKind:
+		warns = x.docWarnings(warns, s, s.Name, s.AddField, s.Alter)
+	case *lang.DefineRelation:
+		warns = x.docWarnings(warns, s, s.Name, s.Props...)
+	case *lang.AlterRelation:
+		warns = x.docWarnings(warns, s, s.Name, s.AddProp, s.Alter)
+	}
 	res := &Result{Warnings: warns}
 	if a, ok := s.(*lang.AlterKind); ok && x.tx.AlterStarted() {
 		res.Warnings = append(res.Warnings, &lang.Error{Pos: a.Position(), Code: "background",
@@ -255,4 +264,48 @@ func (x *executor) alterRelation(s *lang.AlterRelation) error {
 		applyRelOption(&d, s.SetOption)
 	}
 	return x.tx.AlterRelation(s.Name, d)
+}
+
+// warn adds warnings at statement s, each message prefixed with prefix.
+func (x *executor) warn(warns []*lang.Error, s lang.Node, msgs []string, prefix string) []*lang.Error {
+	for _, m := range msgs {
+		warns = append(warns, &lang.Error{Pos: s.Position(), Code: "warning", Msg: prefix + m})
+	}
+	return warns
+}
+
+// docWarnings warns about fields declared as documents of a json-based
+// format that has places no JSON value can fill (value.JSONFormatProblems),
+// so the problem shows where the format is used, not only where it is
+// defined. owner names the kind or relation type.
+func (x *executor) docWarnings(warns []*lang.Error, s lang.Node, owner string, fds ...*lang.FieldDef) []*lang.Error {
+	cat := x.tx.Catalog()
+	for _, fd := range fds {
+		if fd == nil {
+			continue
+		}
+		seen := map[string]bool{}
+		var walk func(t *value.Type)
+		walk = func(t *value.Type) {
+			if t == nil {
+				return
+			}
+			if t.Code == value.CodeDoc && !seen[t.Name] {
+				seen[t.Name] = true
+				if f, ok := cat.Format(t.Name); ok {
+					warns = x.warn(warns, s, value.JSONFormatProblems(f), owner+"."+fd.Name+": ")
+				}
+			}
+			walk(t.Key)
+			walk(t.Elem)
+			for _, a := range t.Alts {
+				walk(a)
+			}
+			for _, f := range t.Fields {
+				walk(f.Type)
+			}
+		}
+		walk(fd.Type)
+	}
+	return warns
 }

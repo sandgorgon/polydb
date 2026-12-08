@@ -13,10 +13,16 @@ of release may change is in [compatibility](docs/compatibility.md).
   `"1h30m"`), and a JSON array in a `set` field as a set. Before, no
   document could fill such a field. So `f.src->retrieved` is a date that
   compares with `d"2026-12-01"`. A string in another form is an error
-  that names the field. Stored text is unchanged, and documents that
-  were valid before read the same.
-- `define format` on json warns about fields JSON has no form for
-  (`bytes`, `ref`, `image`, …), which a document can only leave out.
+  that names the field. Also read: `bytes` and `image` fields from
+  base64, `pair` fields from `[key, value]` arrays, and map keys as the
+  map's key type (`{"1": "a"}` fills a `map<int, text>`). Stored text
+  is unchanged, and documents that were valid before read the same.
+- A warning for the few types JSON has no form for (`ref`, `doc`,
+  `queue.priority`, maps keyed by pairs, records or arrays), which a
+  document can only leave out. It names what to declare instead, and
+  comes from `define format`, from `define kind`, `alter kind`, `define
+  relation` and `alter relation` when a field uses such a format, and
+  from `show formats`.
 
 ### Changed
 
