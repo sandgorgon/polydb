@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -276,9 +277,11 @@ func TestSecuritySaveFailure(t *testing.T) {
 // survive a reopen and a crash, and that compaction keeps them.
 func TestHistoryPersists(t *testing.T) {
 	fs := vfs.NewMem()
-	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	// The clock is read by the database's background workers too.
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
 	o := diskOptions(fs)
-	o.Now = func() time.Time { return clock }
+	o.Now = func() time.Time { return time.Unix(0, clock.Load()).UTC() }
 	eng := openDisk(t, o)
 	run := func(src string) {
 		t.Helper()
@@ -291,11 +294,11 @@ func TestHistoryPersists(t *testing.T) {
 	}
 	run(`define kind Acct history { owner: text, balance: int }`)
 	for i := range 40 { // enough versions to flush and compact
-		clock = clock.Add(24 * time.Hour)
+		clock.Add(int64(24 * time.Hour))
 		run(fmt.Sprintf(`create Acct { owner: "o%02d", balance: %d }`, i, i))
 		run(fmt.Sprintf(`find Acct a | where a.owner = "o%02d" | update a set balance = %d`, i/2, 1000+i))
 	}
-	clock = clock.Add(24 * time.Hour)
+	clock.Add(int64(24 * time.Hour))
 	run(`find Acct a | where a.owner = "o00" | delete a`)
 	past := `find Acct a as of t"2026-01-10T12:00:00Z" | sort a.owner | show a.owner, a.balance`
 	pastAll := `find Acct a as of t"2026-02-10T12:00:00Z" | show count()` // o00 is deleted on Feb 11
