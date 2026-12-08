@@ -36,7 +36,7 @@ const (
 	// statsMinChanges is the fewest changes that make a small kind's
 	// statistics stale.
 	statsMinChanges = 50
-	statsVersion    = 1
+	statsVersion    = 2 // 2: word counts of fields with a scored text index
 )
 
 // KindStats are a kind's statistics.
@@ -60,6 +60,11 @@ type ColumnStats struct {
 	// Bounds are the histogram of the keyed values that aren't common:
 	// equal-count buckets between consecutive bounds, inclusive.
 	Bounds [][]byte
+	// Words is the total length in words of the sampled texts, for a text
+	// field with a ready scored full-text index (HasWords): score() reads
+	// the average length from it.
+	HasWords bool `json:",omitempty"`
+	Words    int  `json:",omitempty"`
 }
 
 // Common is a frequent value: its key, how it displays, and how many
@@ -271,9 +276,18 @@ func (tx *Tx) SampleStats(k *model.Kind) (*KindStats, error) {
 			}
 		}
 	}
+	words, err := tx.sampleWords(k, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i, c := range cols {
 		a := accs[i]
 		cs := &ColumnStats{Key: c, Present: a.present, Nulls: a.nulls, Keyed: len(a.keyed)}
+		if len(c.Path) == 0 {
+			if w, ok := words[c.Field]; ok {
+				cs.HasWords, cs.Words = true, w
+			}
+		}
 		cs.Distinct = estimateDistinct(a.all, a.present, n*a.present/max(len(ids), 1))
 		cs.Common, cs.Bounds = distribution(a.keyed, len(a.all))
 		for j := range cs.Common {
@@ -282,6 +296,63 @@ func (tx *Tx) SampleStats(k *model.Kind) (*KindStats, error) {
 		s.Columns = append(s.Columns, cs)
 	}
 	return s, nil
+}
+
+// scoredFields returns, for each field of k with a ready scored full-text
+// index, that index and the field's position in it.
+func (tx *Tx) scoredFields(k *model.Kind) (map[string]scoredField, error) {
+	out := map[string]scoredField{}
+	for _, ix := range tx.Catalog().IndexesOn(k.ID) {
+		if !ix.Scored {
+			continue
+		}
+		st, err := tx.IndexState(ix)
+		if err != nil {
+			return nil, err
+		}
+		if !st.Ready {
+			continue
+		}
+		for i, key := range ix.Keys {
+			if _, ok := out[key.Field]; !ok {
+				out[key.Field] = scoredField{ix, i}
+			}
+		}
+	}
+	return out, nil
+}
+
+type scoredField struct {
+	ix      *model.Index
+	fieldNo int
+}
+
+// sampleWords totals the text lengths of the sampled entities for each
+// field with a ready scored index, from the index's length entries.
+func (tx *Tx) sampleWords(k *model.Kind, ids []value.ID) (map[string]int, error) {
+	fields, err := tx.scoredFields(k)
+	if err != nil || len(fields) == 0 {
+		return nil, err
+	}
+	out := map[string]int{}
+	for name, sf := range fields {
+		total := 0
+		for _, id := range ids {
+			b, ok, err := tx.get(keys.TextLength(sf.ix.ID, id, sf.fieldNo))
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				n, err := keys.DecodeLength(b)
+				if err != nil {
+					return nil, wrap(CodeInternal, err)
+				}
+				total += n
+			}
+		}
+		out[name] = total
+	}
+	return out, nil
 }
 
 // columnValue reads an index key's value from an entity's fields; ok is
@@ -412,6 +483,17 @@ func (db *DB) refreshStats(ctx context.Context) {
 				return err
 			}
 			stale = db.changes(k.ID).Load() >= int64(max(statsMinChanges, s.Entities/10))
+			if !stale { // a scored index ready since the sample
+				fields, err := tx.scoredFields(k)
+				if err != nil {
+					return err
+				}
+				for name := range fields {
+					if c := s.Column(model.IndexKey{Field: name}); c == nil || !c.HasWords {
+						stale = true
+					}
+				}
+			}
 			return nil
 		})
 		if stale {

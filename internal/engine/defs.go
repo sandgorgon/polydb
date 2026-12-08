@@ -531,7 +531,7 @@ func (tx *Tx) DefineIndex(name, kind string, unique, text bool, ks ...model.Inde
 	if err != nil {
 		return value.ID{}, err
 	}
-	id, err := e.DefineIndex(model.Index{Name: name, Kind: k.ID, Unique: unique, Text: text, Keys: ks})
+	id, err := e.DefineIndex(model.Index{Name: name, Kind: k.ID, Unique: unique, Text: text, Scored: text, Keys: ks})
 	if err != nil {
 		return id, wrap(CodeConstraint, err)
 	}

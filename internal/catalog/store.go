@@ -89,7 +89,11 @@ func encodeIndex(ix *model.Index) []byte {
 		}
 		ks[i] = listOf(text(k.Field), listOf(steps...))
 	}
-	return value.Encode(listOf(text(ix.Name), ix.Kind, value.Bool(ix.Unique), value.Bool(ix.Text), listOf(ks...)))
+	items := []value.Value{text(ix.Name), ix.Kind, value.Bool(ix.Unique), value.Bool(ix.Text), listOf(ks...)}
+	if ix.Scored { // optional, so indexes from 1.0 read unchanged
+		items = append(items, value.Bool(true))
+	}
+	return value.Encode(listOf(items...))
 }
 
 // rec reads items of a stored definition, remembering the first mismatch.
@@ -222,6 +226,9 @@ func Load(r storage.Reader, version uint64) (*Catalog, error) {
 					r.err = kr.err
 				}
 				ix.Keys = append(ix.Keys, key)
+			}
+			if r.i < len(r.vs) {
+				ix.Scored = r.bool()
 			}
 		}
 		if err == nil {

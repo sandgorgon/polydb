@@ -202,6 +202,25 @@ func init() {
 			}
 			return a.opt(value.TypeBool), nil
 		}},
+		"score": {2, 2, func(c *checker, call *Call, args []Static) (Static, error) {
+			a := argList{c, call, args}
+			if _, ok := call.Args[0].(*FieldExpr); !ok {
+				return Static{}, typeErr(call.Args[0].Position(), "score needs a field of an entity with a full-text index, like score(p.bio, $q), not %s", FormatExpr(call.Args[0]))
+			}
+			for i := range 2 {
+				if _, err := a.need(i, "text", textT); err != nil {
+					return Static{}, err
+				}
+			}
+			if lit, ok := call.Args[1].(*Lit); ok {
+				if q, ok := lit.Val.(value.Text); ok {
+					if _, err := fulltext.Parse(q.Go()); err != nil {
+						return Static{}, errAt(lit.P, "syntax", "%v", err)
+					}
+				}
+			}
+			return a.opt(value.TypeFloat), nil
+		}},
 		// Numbers
 		"abs":   sameNum(),
 		"round": sameNum(intT),

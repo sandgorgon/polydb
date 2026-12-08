@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sandgorgon/polydb/internal/catalog"
+	"github.com/sandgorgon/polydb/internal/fulltext"
 	"github.com/sandgorgon/polydb/value"
 )
 
@@ -91,6 +92,9 @@ func (catalogGraph) FieldMeta(value.ID, string, string) (value.Value, bool, erro
 func (catalogGraph) Meta(value.ID, string) (value.Value, error) { return nil, errNoGraph }
 
 func (catalogGraph) DatabaseMeta(string) (value.Value, error) { return nil, errNoGraph }
+func (catalogGraph) TextScorer(value.ID, string, string, *fulltext.Query) (*fulltext.Scorer, error) {
+	return nil, errNoGraph
+}
 
 func (catalogGraph) Degree(value.ID, string, string) (int, error) { return 0, errNoGraph }
 

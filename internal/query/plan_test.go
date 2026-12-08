@@ -405,7 +405,9 @@ func TestPlanPermissions(t *testing.T) {
 
 // FuzzSearch checks search() end to end: through the text index, by
 // matching each text (no planner), and on a copy of the field without an
-// index, a query finds the same notes or fails the same way.
+// index, a query finds the same notes or fails the same way. Ranked by
+// score(), the index's best notes and scores are those of scoring each
+// text.
 func FuzzSearch(f *testing.F) {
 	for _, q := range []string{"alpha", `"beta gamma" -delta`, "al* OR 東京", "résumé", "-x", `"open`, "a OR", "e-mail", "ÉPSILON beta*"} {
 		f.Add(q)
@@ -431,7 +433,11 @@ func FuzzSearch(f *testing.F) {
 			return // texts are valid UTF-8
 		}
 		run := func(field string, noPlanner bool) string {
-			st, err := lang.ParseStatement("find Note n | where search(n." + field + ", $q) | show n.title")
+			src := "find Note n | where search(n." + field + ", $q) | show n.title"
+			if field == "ranked" {
+				src = "find Note n | where search(n.body, $q) | sort score(n.body, $q) desc | limit 7 | show n.title, score(n.body, $q)"
+			}
+			st, err := lang.ParseStatement(src)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -453,6 +459,9 @@ func FuzzSearch(f *testing.F) {
 		}
 		if got := run("copy", false); got != plain {
 			t.Errorf("%q: unindexed copy gives %s, matching gives %s", q, got, plain)
+		}
+		if got, want := run("ranked", false), run("ranked", true); got != want {
+			t.Errorf("%q: ranked by the index %s, by each text %s", q, got, want)
 		}
 	})
 }

@@ -544,6 +544,7 @@ A planner chooses how a `find` over kinds finds its rows. Plans change speed, ne
 - **When an index can't answer.** An index holds only entities that have a value, other than null, for every one of its fields. It answers a condition only when every entity the condition lets through is sure to be in it. So `= null` is never answered from an index, and a multi-field index answers a condition on its first fields only when the conditions also constrain its other fields or those fields are required. Indexes still building aren't used.
 - **Joins.** With several variables, the one with the fewest estimated entities is bound first, and the others follow through indexes or lookups that use it, so `find Customer c, Order o | where o.customer = c and c.email = $e` reads one customer and their orders.
 - **`sort … | limit n`.** Right after the where steps, this reads an index in order and stops once it has the rows the limit keeps. It applies when the sort's first key is an indexed field whose values are all in the index, or when sorting descending, where entities without a value come last.
+- **`sort score(…) desc | limit n`.** When the variable is found through a text index for `search(v.f, q)` and the steps after the where steps sort by `score(v.f, q)` with the same field and query, descending (other sort keys may follow), then keep a limited number of rows (`[skip m] limit n`), the index scores every match from its entries alone, without loading entities. The query then reads entities best first, until it has n + m that pass the conditions (and, when more sort keys follow, the ones tying with the last on score). The sort step orders them as it would all the matches.
 - **`… | limit n` without a sort.** When a `limit` comes before any step that needs all its rows (`sort`, `group by`, `distinct`, `union`, an aggregate, `bind` or a data step), the steps before it (`where`, `follow`, `match`, `let`, `show`, `skip`) run a row at a time, and the source and every `follow` stop once the limit has its rows. `find Doc d | where d.status = "open" | limit 50` reads entities until it has found 50 open ones, not all of them. The rows and their order are the same as if every step ran to the end.
 - **Estimates.**
   - A constant index range is counted, up to 1000 entries.
@@ -596,7 +597,7 @@ A planner chooses how a `find` over kinds finds its rows. Plans change speed, ne
 | Group | Functions |
 |---|---|
 | General | `typeof(x)`, `cast(x as T)`, `coalesce(a, b, …)`, `exists(x)`, `id(x)`, `if(cond, a, b)` |
-| Text | `len`, `lower`, `upper`, `trim`, `substr(t, start, n)`, `split(t, sep)`, `join(list, sep)`, `replace`, `search(field, "query")` (full-text) |
+| Text | `len`, `lower`, `upper`, `trim`, `substr(t, start, n)`, `split(t, sep)`, `join(list, sep)`, `replace`, `search(field, "query")` (full-text), `score(field, "query")` (relevance, §8.7) |
 | Numbers | `abs`, `round(x, digits)`, `floor`, `ceil`, `min`, `max`, `sqrt`, `pow` |
 | Time | `now()`, `today()`, `year(t)`, `month(t)`, `day(t)`, `add_months(d, n)`, `truncate(t, 1h)` |
 | Collections | `len`, `keys(m)`, `values(m)`, `first(l)`, `last(l)`, `slice(l, a, b)`, `sort(l)`, `contains` |
@@ -641,7 +642,13 @@ A planner chooses how a `find` over kinds finds its rows. Plans change speed, ne
 
   A query word that splits into several words (`e-mail`, `東京`) is a phrase. A malformed query is a `syntax` error: when the query is a constant, before the statement runs.
 - `search()` of an absent or null field is null, like other functions.
-- A text index covers one text field. Relevance ranking may come later; text indexes already store word positions and counts.
+- A text index covers one text field.
+- **Ranking.** `score(v.field, "query")` (1.1) rates how well an entity's text matches a query, as a `float`, by BM25: each word, prefix or phrase of the query that isn't an exclusion adds `idf × tf × (k1 + 1) / (tf + k1 × (1 − b + b × len / avglen))`, with k1 = 1.2 and b = 0.75. Here tf is how often the item occurs in the text (a prefix once per matching word, a phrase once per place it starts), len the text's length in words, avglen the average length of the field's texts, and idf = ln(1 + (N − df + 0.5) / (df + 0.5)) for N texts of which df hold the item. So rare words weigh more than common ones, and a word counts more in a short text than in a long one.
+  - The field must have a full-text index (the first one on the field is used); otherwise score() is an `unsupported` error. The first argument is a field of an entity variable.
+  - `score()` doesn't filter: a text without the query's words scores 0, and exclusions add nothing. Combine it with `search()`: `find Doc d | where search(d.body, $q) | sort score(d.body, $q) desc | limit 20`. An absent or null text, or a null query, gives null.
+  - N and avglen come from the kind's statistics (§7.5) when they have them, otherwise from counting the index. Kinds of up to 10,000 entities are sampled whole, so for them both are exact as of the last sample; for larger kinds they are estimates, and scores can shift slightly when statistics refresh. df is always exact. Within one statement every row is scored with the same figures. In an `as of` query, the past text is scored with today's figures: indexes have no history.
+  - Text indexes defined before 1.1 don't store text lengths: `search()` uses them as before, and `score()` asks for `rebuild index name` once, which stores them.
+
 
 ---
 
@@ -1120,7 +1127,7 @@ None.
    - `explain` on a data statement runs it in a scratch transaction that is rolled back and reports what would change or what blocks it; the scratch transaction sees committed data only. `explain analyze` on one runs it and reports the rows it changed and the time.
    - `explain` on a query (Phase 5) shows the plan as a table with the columns `step`, `detail` and `estimate`:
      - a `find` row per variable, in the order they're bound. It says how the variable is found (`scan kind Person`, `lookup for p = @ann`, `index person_age for p.age > 30` with every condition the range uses, followed by `, exact` when it holds them exactly (§7.5), `text index …`, or `…, for each p` when it uses an earlier variable) and the estimated entities (`n per row` for those).
-     - a `top` row when `sort … limit` reads an index in order and stops early;
+     - a `top` row when `sort … limit` reads an index in order and stops early, or ranks a text index's matches by score and keeps the best;
      - then the steps, where steps the source applies marked `(checked at the source)`, and steps that ran a row at a time with the source, up to a limit, marked `(streamed with the source)`;
      - then warnings: a scan of every entity, variables no condition links (a cross product), `search()` without a text index, and an index that is still building and so isn't used.
    - `explain analyze` on a query runs it and adds `rows` and `time` columns: the rows each variable bound and each step produced, and each step's time. A streamed step has no time of its own: the source's includes it.

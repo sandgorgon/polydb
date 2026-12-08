@@ -35,7 +35,8 @@ const (
 // indexEntries returns an entity's entries in a non-unique index, with
 // their values: for a value index at most one, none when a key is absent
 // or null, a path finds nothing, or a value can't be a key; for a text
-// index one per word per field, holding the word's positions.
+// index one per word per field, holding the word's positions, and when
+// it is scored one per field holding the text's length in words.
 func (tx *Tx) indexEntries(ix *model.Index, id value.ID, fields map[string]*model.Field) (map[string][]byte, error) {
 	if ix.Unique {
 		return nil, nil
@@ -48,13 +49,20 @@ func (tx *Tx) indexEntries(ix *model.Index, id value.ID, fields map[string]*mode
 				continue
 			}
 			pos := map[string][]int{}
-			tk := fulltext.NewTokenizer(func(tok fulltext.Token) { pos[tok.Word] = append(pos[tok.Word], tok.Pos) })
+			words := 0
+			tk := fulltext.NewTokenizer(func(tok fulltext.Token) {
+				pos[tok.Word] = append(pos[tok.Word], tok.Pos)
+				words++
+			})
 			if err := writeText(tk, f.Value); err != nil {
 				return nil, err
 			}
 			tk.Close()
 			for w, ps := range pos {
 				out[string(keys.TextEntry(ix.ID, w, id, i))] = keys.EncodePositions(ps)
+			}
+			if ix.Scored {
+				out[string(keys.TextLength(ix.ID, id, i))] = keys.EncodeLength(words)
 			}
 		}
 		return out, nil
@@ -437,6 +445,16 @@ func (tx *Tx) RebuildIndex(name string) error {
 		p := keys.UniquePrefix(ix.ID, "")
 		tx.t.DeleteRange(p, keys.Range(p).Upper)
 		return tx.fail2(tx.buildUnique(ix))
+	}
+	if ix.Text && !ix.Scored { // built by 1.0: store lengths from now on
+		e, err := tx.editing()
+		if err != nil {
+			return err
+		}
+		if err := e.ScoreIndex(name); err != nil {
+			return wrap(CodeInternal, err)
+		}
+		ix, _ = tx.Catalog().Index(name)
 	}
 	p := keys.IndexPrefix(ix.ID)
 	tx.t.DeleteRange(p, keys.Range(p).Upper)
