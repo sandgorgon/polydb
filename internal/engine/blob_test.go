@@ -549,7 +549,7 @@ func TestBlobConcurrent(t *testing.T) {
 				seed := rng.IntN(pool)
 				var err error
 				mu.Lock()
-				deleted := want[i] < 0
+				deleted, cur := want[i] < 0, ids[i] // ids[i] is written under mu too
 				mu.Unlock()
 				switch {
 				case deleted:
@@ -564,7 +564,7 @@ func TestBlobConcurrent(t *testing.T) {
 						mu.Unlock()
 					}
 				case rng.IntN(5) == 0:
-					err = db.Update(func(tx *Tx) error { return tx.Delete(ids[i]) })
+					err = db.Update(func(tx *Tx) error { return tx.Delete(cur) })
 					if err == nil {
 						mu.Lock()
 						want[i] = -1
@@ -572,7 +572,7 @@ func TestBlobConcurrent(t *testing.T) {
 					}
 				default:
 					err = db.Update(func(tx *Tx) error {
-						return tx.Set(ids[i], Fields{"data": blobBytes(seed, 20<<10+seed*7000)})
+						return tx.Set(cur, Fields{"data": blobBytes(seed, 20<<10+seed*7000)})
 					})
 					if err == nil {
 						mu.Lock()
