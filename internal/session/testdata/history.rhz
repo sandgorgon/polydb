@@ -112,6 +112,39 @@ history @loose.y;
 // => t"2026-06-02T00:00:00Z" | 5
 // => t"2026-06-03T00:00:00Z" | 6
 
+// A kind's history can be turned on later, its retention changed, and
+// turned off again.
+define kind Ledger { amount: int };
+create Ledger @l1 { amount: 1 };
+create Ledger @l2 { amount: 5 } add memo: text = "m";
+history @l1.amount;
+// error not_found: amount has no history
+// Turning it on records every entity's current values, including the
+// fields an entity added itself, and lists the entities with the kind's
+// history, so they are found after they are deleted.
+alter kind Ledger set history keep 720h;
+history @l1.amount;
+// => t"2026-06-03T00:00:00Z" | 1
+history @l2.memo;
+// => t"2026-06-03T00:00:00Z" | "m"
+// clock 2026-06-04T00:00:00Z
+update @l1 set amount = 2;
+delete @l2;
+find Ledger l as of t"2026-06-03T12:00:00Z" | sort l.amount | show l.amount;
+// => 1
+// => 5
+find Ledger l as of t"2026-06-03T12:00:00Z" | where l.amount = 5 | show l.memo;
+// => "m"
+// clock 2026-06-06T00:00:00Z
+alter kind Ledger set history keep 24h;
+find Ledger l as of t"2026-06-05T12:00:00Z" | show l.amount;
+// => 2
+find Ledger l as of t"2026-06-03T12:00:00Z" | show l.amount;
+// error not_found: keeps history for 24h
+alter kind Ledger drop history;
+find Ledger l as of t"2026-06-03T12:00:00Z" | show l.amount;
+// error not_found: amount has no history
+
 // Reading the past needs read permission.
 create user eve password "pw";
 grant read on kind Account to eve;

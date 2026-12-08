@@ -238,6 +238,7 @@ define kind Person history { ... }       // history on for every field of the ki
 - In every mode, **`set` only changes fields that already exist**. Writing to an unknown field is an error, which catches typos like `emial`, and the message suggests the closest existing field. New fields are always created on purpose with `add`.
 - Fields added to one entity are full fields, like declared ones: they have their own ID, type, doc, and can take part in relations. They exist only on that entity, not on others of the same kind.
 - `alter kind Person set closed;` and `alter kind Person set extensible;` switch modes. Switching to closed fails if existing entities have added fields; the error reports how many.
+- `alter kind Person set history;` turns on history for every field of the kind, and `alter kind Person set history keep 720h;` turns it on or changes how long it keeps versions. `alter kind Person drop history;` turns it off; fields with their own `history` option keep theirs. Turning history on records each entity's current values, so its history starts complete (§10). Retention applies from the change: a shorter `keep` lets the next sweep remove what is now older than it.
 - `alter kind Person add …` adds a declared field for *every* entity of the kind. If some entities already added a field of that name, the alter fails unless the types match. When they match, those fields become declared fields.
 - Kinds have no inheritance in v1 (decided). Each entity has exactly one kind. `extends` and `trait` are reserved for possible field reuse later.
 
@@ -879,7 +880,8 @@ alter_kind     = "kind" ident ( "add" field_def
                               | "drop" ident
                               | "alter" field_def
                               | "rename" "to" ident
-                              | "set" ( "closed" | "extensible" ) ) ;
+                              | "drop" "history"
+                              | "set" ( "closed" | "extensible" | history_opt ) ) ;
 alter_relation = "relation" ident ( "add" field_def
                                   | "drop" ident
                                   | "alter" field_def

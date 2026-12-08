@@ -7,6 +7,12 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Added
 
+- **`alter kind K set history [keep d]` and `alter kind K drop history`**
+  turn a kind's history on, change its retention, or turn it off; before,
+  only a field's history could be changed after `define kind`. Turning it
+  on records each entity's current values (fields it added itself
+  included), so reads `as of` a later time also find entities deleted
+  since.
 - **Formats based on json read values as their fields declare them.**
   A JSON string in a `date`, `time`, `duration` or `id` field is read as
   that type, written as the text literal would be (`"2026-12-08"`,

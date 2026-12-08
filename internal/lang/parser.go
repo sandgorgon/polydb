@@ -917,7 +917,11 @@ func (p *parser) alter(at At) (Stmt, error) {
 		case p.acceptWord("add"):
 			a.AddField, err = p.fieldDef(kindFields)
 		case p.accept("drop"):
-			a.DropField, err = p.name("a field name")
+			if p.accept("history") {
+				a.DropHistory = true
+			} else {
+				a.DropField, err = p.name("a field name")
+			}
 		case p.accept("alter"):
 			a.Alter, err = p.fieldDef(kindFields)
 		case p.acceptWord("rename"):
@@ -927,11 +931,18 @@ func (p *parser) alter(at At) (Stmt, error) {
 		case p.accept("set"):
 			b := true
 			switch {
+			case p.accept("history"):
+				h := &HistoryOpt{}
+				if p.accept("keep") {
+					h.Keep, err = p.expr()
+				}
+				a.SetHistory = h
+				return a, err
 			case p.acceptWord("closed"):
 			case p.acceptWord("extensible"):
 				b = false
 			default:
-				return nil, p.errExpected("closed or extensible")
+				return nil, p.errExpected("closed, extensible or history")
 			}
 			a.SetClosed = &b
 		default:

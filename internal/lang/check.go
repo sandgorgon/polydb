@@ -548,6 +548,8 @@ func (c *checker) alterKind(s *AlterKind) error {
 		if _, ok := k.Field(s.DropField); !ok {
 			return errAt(s.P, "unknown_field", "kind %s has no field %s%s", k.Name, s.DropField, didYouMean(s.DropField, fieldNames(k.Fields)))
 		}
+	case s.SetHistory != nil:
+		return c.history(s.SetHistory)
 	}
 	return nil
 }

@@ -170,6 +170,10 @@ func (x *executor) kindDef(s *lang.DefineKind) (model.Kind, error) {
 
 func (x *executor) alterKind(s *lang.AlterKind) error {
 	var fd model.FieldDef
+	h, err := x.history(s.SetHistory)
+	if err != nil {
+		return err
+	}
 	if d := s.AddField; d != nil {
 		var err error
 		if fd, err = x.fieldDef(d); err != nil {
@@ -194,6 +198,10 @@ func (x *executor) alterKind(s *lang.AlterKind) error {
 			k.Name = s.RenameTo
 		case s.SetClosed != nil:
 			k.Closed = *s.SetClosed
+		case s.SetHistory != nil:
+			k.History = h
+		case s.DropHistory:
+			k.History = model.History{}
 		}
 		return nil
 	})
