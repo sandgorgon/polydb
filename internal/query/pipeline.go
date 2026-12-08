@@ -77,18 +77,47 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 		defer restore()
 	}
 	began := time.Now()
-	rows, names, consumed, err := x.source(pl)
-	if err == nil {
-		err = x.hold(pl, rows)
-	}
+	names, consumed, run, err := x.openSource(pl)
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
-	if x.ctx.Trace != nil {
-		x.ctx.Trace(nil, len(rows), time.Since(began))
+	var rows []prow
+	streamed := -1 // the last step the stream ran, if it ran
+	if last, ok := x.streamUntil(pl, consumed); ok {
+		var passed []int
+		if rows, names, passed, err = x.stream(pl, run, names, consumed, last); err == nil {
+			err = x.hold(pl.Steps[last], rows)
+		}
+		if err != nil {
+			return nil, nil, 0, false, err
+		}
+		if x.ctx.Trace != nil {
+			x.ctx.Trace(nil, passed[0], time.Since(began))
+			for i := 0; i < consumed; i++ {
+				x.ctx.Trace(pl.Steps[i], passed[0], 0)
+			}
+			for i := consumed; i <= last; i++ {
+				x.ctx.Trace(pl.Steps[i], passed[i-consumed+1], -1)
+			}
+		}
+		streamed = last
+	} else {
+		err = run(func(r prow) error { rows = append(rows, r); return nil })
+		if err == nil {
+			err = x.hold(pl, rows)
+		}
+		if err != nil {
+			return nil, nil, 0, false, err
+		}
+		if x.ctx.Trace != nil {
+			x.ctx.Trace(nil, len(rows), time.Since(began))
+		}
 	}
 	affected, dataOnly := 0, false
 	for i, st := range pl.Steps {
+		if i <= streamed {
+			continue
+		}
 		if i < consumed { // the source applied it
 			if x.ctx.Trace != nil {
 				x.ctx.Trace(st, len(rows), 0)
@@ -210,99 +239,138 @@ func collapse(rows []prow) prow {
 
 // ===== Source =====
 
-// source produces a pipeline's first rows. It returns the number of
-// leading where steps it applied itself.
-func (x *executor) source(pl *lang.Pipeline) ([]prow, []string, int, error) {
+// openSource prepares a pipeline's source: the variables it binds, the
+// number of leading where steps it applies itself, and run, which passes
+// its rows to emit in order, one at a time, and stops at the first error
+// emit returns.
+func (x *executor) openSource(pl *lang.Pipeline) ([]string, int, func(emit func(prow) error) error, error) {
 	src := &pl.Source
 	if src.Start != nil {
 		id, n, err := x.target(src.Start, nil)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, 0, nil, err
 		}
 		if n == model.NodeEntity {
 			if err := x.needVisible(src.Start, id); err != nil {
-				return nil, nil, 0, err
+				return nil, 0, nil, err
 			}
 		}
-		return []prow{{vars: lang.Row{src.StartAs: nodeValue(id, n)}}}, []string{src.StartAs}, 0, nil
+		run := func(emit func(prow) error) error {
+			return emit(prow{vars: lang.Row{src.StartAs: nodeValue(id, n)}})
+		}
+		return []string{src.StartAs}, 0, run, nil
+	}
+	var names []string
+	for _, kv := range src.Vars {
+		names = append(names, kv.Var)
 	}
 	p, err := x.planSource(pl)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, 0, nil, err
 	}
 	if p != nil && !x.ctx.NoPlanner {
-		rows, err := x.runPlan(pl, p)
-		if err == nil {
-			err = x.reportPlan(pl, p)
+		run := func(emit func(prow) error) error {
+			err := x.runPlan(pl, p, emit)
+			if err == nil || err == errEnough { // stopped early: what it read still counts
+				if rerr := x.reportPlan(pl, p); rerr != nil {
+					return rerr
+				}
+			}
+			return err
 		}
-		if err != nil {
-			return nil, nil, 0, err
-		}
-		var names []string
-		for _, kv := range src.Vars {
-			names = append(names, kv.Var)
-		}
-		return rows, names, p.consumed, nil
+		return names, p.consumed, run, nil
 	}
-	rows := []prow{{vars: lang.Row{}}}
-	var names []string
-	for _, kv := range src.Vars {
-		var cands []value.Value
-		if src.In != nil {
-			var err error
-			if cands, err = x.inList(src.In, kv.Kind); err != nil {
-				return nil, nil, 0, err
+	// Without a plan: every combination of the variables' entities, the
+	// first variable outermost. The first is read as rows are wanted; the
+	// others are read whole first.
+	run := func(emit func(prow) error) error {
+		if kv := src.Vars[0]; src.In == nil && kv.Kind != "" {
+			k, _ := x.tx.Catalog().Kind(kv.Kind)
+			if err := x.need(pl, security.Read, k); err != nil {
+				return err
 			}
-		} else {
-			var stop error
-			filter := false
-			if kv.Kind != "" {
-				k, _ := x.tx.Catalog().Kind(kv.Kind)
-				if err := x.need(pl, security.Read, k); err != nil {
-					return nil, nil, 0, err
-				}
-			} else {
-				filter = x.ctx.Access != nil
-			}
-			entities := x.tx.Entities
-			if x.past != nil {
-				entities = x.past.Entities
-			}
-			err := entities(kv.Kind, func(id value.ID) bool {
-				if stop = x.tick(pl); stop != nil {
-					return false
-				}
-				if filter {
-					var ok bool
-					if x.past != nil {
-						_, ok, stop = (&pastGraph{a: x.past, g: x.graph}).entity(id)
-					} else {
-						_, ok, stop = x.graph.entity(id)
-					}
-					if stop != nil || !ok {
-						return stop == nil
-					}
-				}
-				cands = append(cands, value.Ref{Target: id})
-				return true
+		}
+		rest := make([][]value.Value, len(src.Vars))
+		for i := 1; i < len(src.Vars); i++ {
+			err := x.eachCandidate(pl, src.Vars[i], func(c value.Value) error {
+				rest[i] = append(rest[i], c)
+				return nil
 			})
-			if stop != nil {
-				return nil, nil, 0, stop
-			}
 			if err != nil {
-				return nil, nil, 0, fail(pl, err)
+				return err
 			}
 		}
-		var next []prow
-		for _, r := range rows {
-			for _, c := range cands {
-				next = append(next, r.with(kv.Var, c))
+		var nest func(i int, r prow) error
+		nest = func(i int, r prow) error {
+			if i == len(src.Vars) {
+				return emit(r)
 			}
+			for _, c := range rest[i] {
+				if err := nest(i+1, r.with(src.Vars[i].Var, c)); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		rows = next
-		names = append(names, kv.Var)
+		return x.eachCandidate(pl, src.Vars[0], func(c value.Value) error {
+			return nest(1, prow{vars: lang.Row{}}.with(src.Vars[0].Var, c))
+		})
 	}
-	return rows, names, 0, nil
+	return names, 0, run, nil
+}
+
+// eachCandidate calls fn with each entity (as a ref) a source variable
+// may bind, without a plan, until fn returns an error.
+func (x *executor) eachCandidate(pl *lang.Pipeline, kv lang.KindVar, fn func(value.Value) error) error {
+	src := &pl.Source
+	if src.In != nil {
+		cands, err := x.inList(src.In, kv.Kind)
+		if err != nil {
+			return err
+		}
+		for _, c := range cands {
+			if err := fn(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var stop error
+	filter := false
+	if kv.Kind != "" {
+		k, _ := x.tx.Catalog().Kind(kv.Kind)
+		if err := x.need(pl, security.Read, k); err != nil {
+			return err
+		}
+	} else {
+		filter = x.ctx.Access != nil
+	}
+	entities := x.tx.Entities
+	if x.past != nil {
+		entities = x.past.Entities
+	}
+	err := entities(kv.Kind, func(id value.ID) bool {
+		if stop = x.tick(pl); stop != nil {
+			return false
+		}
+		if filter {
+			var ok bool
+			if x.past != nil {
+				_, ok, stop = (&pastGraph{a: x.past, g: x.graph}).entity(id)
+			} else {
+				_, ok, stop = x.graph.entity(id)
+			}
+			if stop != nil || !ok {
+				return stop == nil
+			}
+		}
+		stop = fn(value.Ref{Target: id})
+		return stop == nil
+	})
+	if stop != nil {
+		return stop
+	}
+	return fail(pl, err)
 }
 
 // inList evaluates find … in: entities (as refs) from a collection of
@@ -642,17 +710,11 @@ func (x *executor) dataStep(st *lang.DataStep, rows []prow) ([]prow, int, bool, 
 
 func (x *executor) follow(st *lang.Follow, rows []prow) ([]prow, error) {
 	var out []prow
-	var over error
 	for _, r := range rows {
-		err := x.matchPattern(st, r, func(nr prow) {
-			if over == nil {
-				over = x.bindRow(st, len(nr.vars))
-			}
+		err := x.matchPattern(st, r, func(nr prow) error {
 			out = append(out, nr)
+			return x.bindRow(st, len(nr.vars))
 		})
-		if err == nil {
-			err = over
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -660,8 +722,9 @@ func (x *executor) follow(st *lang.Follow, rows []prow) ([]prow, error) {
 	return out, nil
 }
 
-// matchPattern finds every way the pattern matches from row r.
-func (x *executor) matchPattern(st *lang.Follow, r prow, emit func(prow)) error {
+// matchPattern finds every way the pattern matches from row r, stopping
+// at the first error emit returns.
+func (x *executor) matchPattern(st *lang.Follow, r prow, emit func(prow) error) error {
 	pt := st.Pattern
 	starts, err := x.startNodes(pt.Nodes[0], r)
 	if err != nil {
@@ -773,7 +836,7 @@ func (x *executor) pathNode(id value.ID) value.Value {
 }
 
 // walk matches edge i onwards from node cur.
-func (x *executor) walk(st *lang.Follow, i int, cur value.ID, r prow, path []value.Value, emit func(prow)) error {
+func (x *executor) walk(st *lang.Follow, i int, cur value.ID, r prow, path []value.Value, emit func(prow) error) error {
 	pt := st.Pattern
 	if i == len(pt.Edges) {
 		if st.PathVar != "" {
@@ -783,8 +846,7 @@ func (x *executor) walk(st *lang.Follow, i int, cur value.ID, r prow, path []val
 			}
 			r = r.with(st.PathVar, p)
 		}
-		emit(r)
-		return nil
+		return emit(r)
 	}
 	e, next := pt.Edges[i], pt.Nodes[i+1]
 	props, err := x.edgeProps(e, r)

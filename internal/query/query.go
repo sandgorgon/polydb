@@ -54,6 +54,8 @@ type Context struct {
 	Interrupt func() error
 	// Trace, if set, receives the rows each pipeline step produced and
 	// the time it took, for explain analyze. The source has a nil step.
+	// A step that ran a row at a time with the source, up to a limit, has
+	// a negative time: the source's time includes it.
 	Trace func(step lang.Step, rows int, d time.Duration)
 	// Access, if set, decides what the user may do. Entities of kinds the
 	// user can't read are invisible: scans and patterns skip them, and
@@ -70,6 +72,9 @@ type Context struct {
 	// NoPlanner runs pipelines as written, scanning every kind, without
 	// the planner (tests compare the two).
 	NoPlanner bool
+	// NoStream runs every step to the end before the next, even before a
+	// limit (tests compare the two).
+	NoStream bool
 	// LazyResults leaves large values in results as value.Lazy, for
 	// callers that send or read them a piece at a time. Otherwise they
 	// are loaded (within MaxMemory).

@@ -221,10 +221,15 @@ func (s *env) analyze(qc *query.Context, pl *lang.Pipeline) (*query.Result, erro
 	for i, step := range pl.Steps {
 		run, ok := runs[step]
 		var rows, d any
+		detail := stepDetail(info, step, i < consumed)
 		if ok && i >= consumed {
 			rows, d = run.rows, value.Duration(run.d)
+			if run.d < 0 { // its time is the source's
+				d = nil
+				detail += " (streamed with the source)"
+			}
 		}
-		add(r, stepName(step), stepDetail(info, step, i < consumed), nil, rows, d)
+		add(r, stepName(step), detail, nil, rows, d)
 	}
 	add(r, "total", "", nil, len(res.Rows), value.Duration(total))
 	return withWarnings(r, info, planned, func(msg string) { add(r, "warning", msg, nil, nil, nil) }), nil
