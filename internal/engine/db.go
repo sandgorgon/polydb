@@ -35,6 +35,7 @@ type DB struct {
 	rewritingKinds sync.Map     // kind ID → *model.Kind: kinds whose entities an alter is rewriting
 
 	blobs   *blob.Store // large values (blob.go)
+	collect sync.Mutex  // one blob collection at a time (sweeper, compact database)
 	touchMu sync.Mutex
 	touched map[uint32]uint64 // blob segment → store seq of its last append
 }

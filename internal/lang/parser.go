@@ -210,7 +210,7 @@ func (p *parser) optDoc(bare bool) (*string, error) {
 // mean" suggestions.
 var statementWords = []string{"create", "drop", "use", "set", "define", "alter", "update", "delete", "relate",
 	"unrelate", "push", "pop", "find", "begin", "commit", "rollback", "grant", "revoke", "describe", "show",
-	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge"}
+	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge", "compact"}
 
 // ===== statements =====
 
@@ -328,6 +328,15 @@ func (p *parser) statement() (Stmt, error) {
 	}
 	if t.Kind == Ident && !t.Quoted && t.Text == "import" {
 		return p.importStmt()
+	}
+	if t.Kind == Ident && !t.Quoted && t.Text == "compact" {
+		at := p.at()
+		p.advance()
+		if !p.accept("database") {
+			return nil, p.errExpected("database")
+		}
+		n, err := p.name("a database name")
+		return &Compact{At: at, Name: n}, err
 	}
 	if t.Kind == Ident && !t.Quoted && (t.Text == "backup" || t.Text == "restore") {
 		at := p.at()

@@ -481,3 +481,28 @@ func (s *Store) Pending(h Hash) (Loc, bool) {
 	}
 	return p.loc, true
 }
+
+// Seal seals the active segment, if it holds any chunk, so that it can
+// be rewritten; the next Put starts a new one.
+func (s *Store) Seal() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errClosed
+	}
+	a := s.active
+	if a == nil || a.size.Load() <= int64(len(magic)) {
+		return nil
+	}
+	if err := s.syncSeg(a, a.size.Load()); err != nil {
+		return err
+	}
+	s.active = nil
+	return nil
+}
+
+// EntrySize is how much of a segment a chunk of n bytes takes.
+func EntrySize(n int64) int64 { return entryHead + n + entryTail }
+
+// HeaderSize is how much of a segment its header takes.
+const HeaderSize = int64(len(magic))

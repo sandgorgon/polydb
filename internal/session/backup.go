@@ -93,3 +93,29 @@ func (r *Request) restore(ctx context.Context, st *lang.Restore, params map[stri
 			value.Int(len(info.Files)), value.Int(info.Bytes())}},
 	}, nil
 }
+
+// compact runs "compact database d", which removes deleted data from the
+// database's storage files now, for example after purging history. It
+// needs admin permission on the database, like backup.
+func (r *Request) compact(ctx context.Context, st *lang.Compact) (*query.Result, error) {
+	s := r.s
+	if err := r.noTx(st, "compact database"); err != nil {
+		return nil, err
+	}
+	db, err := s.eng.Database(st.Name)
+	if err != nil {
+		return nil, fail(st, err)
+	}
+	if !s.eng.Security().Allowed(s.user, security.Admin, st.Name, value.ID{}) {
+		return nil, denied(st, "compact database needs admin permission on database %s", st.Name)
+	}
+	res, err := db.Compact(ctx)
+	if err != nil {
+		return nil, fail(st, err)
+	}
+	return &query.Result{
+		Columns: []query.Column{textCol("database"), intCol("blobs"), intCol("segments"), intCol("bytes_before"), intCol("bytes_after")},
+		Rows: [][]any{{value.MustText(st.Name), value.Int(res.Blobs), value.Int(res.Segments),
+			value.Int(res.BytesBefore), value.Int(res.BytesAfter)}},
+	}, nil
+}
