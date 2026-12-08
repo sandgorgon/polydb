@@ -1,6 +1,7 @@
 package value
 
 import (
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
@@ -164,12 +165,20 @@ func (f *DerivedFormat) Parse(text string) (Value, error) {
 }
 
 // settleJSON reads the values of an exact JSON parse as the shape type t
-// declares them. Numbers become floats, except where t expects a decimal;
-// rounding the exact value to the nearest float gives the same float as
-// parsing the text would. Strings become times, dates, durations or ids
-// where t expects one, written as a text literal of that type is
-// (ParseLiteral). Arrays become sets where t expects a set. Anything else
-// is left for Conform to check.
+// declares them (spec/types.md §6.2), where JSON has no such type:
+//
+//   - numbers become floats, except where t expects a decimal; rounding
+//     the exact value to the nearest float gives the same float as
+//     parsing the text would;
+//   - strings become times, dates, durations and ids written as text
+//     literals of those types are (ParseLiteral), and bytes and images
+//     written in base64, where t expects one;
+//   - arrays become sets where t expects a set, and a two-element array a
+//     pair where t expects a pair;
+//   - object keys become the map's key type: any type a string reads as
+//     above except image, or a number or bool in its text form.
+//
+// Anything else is left for Conform to check.
 func settleJSON(v Value, t *Type) (Value, error) {
 	var r *Type
 	if t != nil {
@@ -183,8 +192,23 @@ func settleJSON(v Value, t *Type) (Value, error) {
 		f, _ := x.Rat().Float64()
 		return NewFloat(f), nil
 	case Text:
-		return settleText(x, literalTargets(r))
+		return settleText(x, textTargets(r, valueFromText))
 	case List:
+		if r != nil && r.Code == CodePair {
+			elems := x.Values()
+			if len(elems) != 2 {
+				return nil, fmt.Errorf("a pair is written as a [key, value] array, not %d elements", len(elems))
+			}
+			k, err := settleJSON(elems[0], r.Key)
+			if err != nil {
+				return nil, fmt.Errorf("pair key: %w", err)
+			}
+			val, err := settleJSON(elems[1], r.Elem)
+			if err != nil {
+				return nil, fmt.Errorf("pair value: %w", err)
+			}
+			return NewPair(k, val)
+		}
 		var et *Type
 		set := r != nil && r.Code == CodeSet
 		if r != nil && (set || r.Code == CodeList || r.Code == CodeArray || r.Code.IsQueue()) {
@@ -203,9 +227,9 @@ func settleJSON(v Value, t *Type) (Value, error) {
 		return NewList(elems...)
 	case Map:
 		keys := x.Keys()
-		var kts []*Type // what a map<date, …> or similar reads its keys as
+		var kts []*Type // what a map<date, …>, map<int, …> or similar reads its keys as
 		if r != nil && r.Code == CodeMap {
-			kts = literalTargets(r.Key)
+			kts = textTargets(r.Key, keyFromText)
 		}
 		vals := make([]Value, len(keys))
 		for i, k := range keys {
@@ -244,16 +268,37 @@ func settleJSON(v Value, t *Type) (Value, error) {
 	return v, nil
 }
 
-// literalTargets returns the types a JSON string at a position of type t
-// may be read as: t itself when it is a time, date, duration or id, or a
-// union's such alternatives, in order, when it offers no text. None means
-// the string stays text.
-func literalTargets(t *Type) []*Type {
+// valueFromText reports whether a JSON string value is read as type code
+// c where the shape declares c.
+func valueFromText(c Code) bool {
+	switch c {
+	case CodeTime, CodeDate, CodeDuration, CodeID, CodeBytes, CodeImage:
+		return true
+	}
+	return false
+}
+
+// keyFromText reports whether a JSON object key is read as type code c
+// where the shape declares a map keyed by c.
+func keyFromText(c Code) bool {
+	switch c {
+	case CodeTime, CodeDate, CodeDuration, CodeID, CodeBytes,
+		CodeInt, CodeBigInt, CodeFloat, CodeDecimal, CodeBool:
+		return true
+	}
+	return false
+}
+
+// textTargets returns the types a JSON string at a place of type t may be
+// read as: t itself when reads accepts it, or a union's alternatives that
+// reads accepts, in order, when the union offers no text. None means the
+// string stays text.
+func textTargets(t *Type, reads func(Code) bool) []*Type {
 	if t == nil {
 		return nil
 	}
 	t = Required(t)
-	if literalCode(t.Code) {
+	if reads(t.Code) {
 		return []*Type{t}
 	}
 	if t.Code != CodeUnion {
@@ -265,7 +310,7 @@ func literalTargets(t *Type) []*Type {
 		switch {
 		case a.Code == CodeText || a.Code == CodeAny:
 			return nil
-		case literalCode(a.Code):
+		case reads(a.Code):
 			ts = append(ts, a)
 		}
 	}
@@ -277,7 +322,7 @@ func literalTargets(t *Type) []*Type {
 func settleText(x Text, ts []*Type) (Value, error) {
 	var first error
 	for _, lt := range ts {
-		v, err := ParseLiteral(x.Go(), lt)
+		v, err := fromJSONText(x.Go(), lt)
 		if err == nil {
 			return v, nil
 		}
@@ -291,8 +336,39 @@ func settleText(x Text, ts []*Type) (Value, error) {
 	return x, nil
 }
 
-func literalCode(c Code) bool {
-	return c == CodeTime || c == CodeDate || c == CodeDuration || c == CodeID
+// fromJSONText reads a JSON string as a value of type t.
+func fromJSONText(s string, t *Type) (Value, error) {
+	switch t.Code {
+	case CodeBytes, CodeImage:
+		b, err := decodeBase64(s)
+		if err != nil {
+			return nil, err
+		}
+		if t.Code == CodeImage {
+			return NewImage(b)
+		}
+		return NewBytes(b, "")
+	case CodeInt, CodeBigInt, CodeFloat, CodeDecimal, CodeBool:
+		if strings.TrimSpace(s) != s {
+			return nil, fmt.Errorf("%q isn't a %s", s, t)
+		}
+		return ParseText(s, t)
+	}
+	return ParseLiteral(s, t)
+}
+
+// decodeBase64 reads base64 in the standard or the URL-safe alphabet
+// (RFC 4648 §4, §5), with or without padding.
+func decodeBase64(s string) ([]byte, error) {
+	enc := base64.RawStdEncoding
+	if strings.ContainsAny(s, "-_") {
+		enc = base64.RawURLEncoding
+	}
+	b, err := enc.DecodeString(strings.TrimRight(s, "="))
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64: %v", err)
+	}
+	return b, nil
 }
 
 // wantsDecimal reports whether a value of type t should keep a JSON
@@ -617,30 +693,38 @@ func parseDelimited(s string, sep rune) (Value, error) {
 }
 
 // JSONUnreadable lists the places in a shape that no JSON value can fill,
-// such as a bytes field: JSON has no form for them, so a json-based format
-// with a required one accepts no document. Each is described by its path
-// and type, for example "photo: bytes".
+// so a json-based format with a required one accepts no document. Each is
+// described by its path and type, with what to declare instead, for
+// example "owner: ref (declare id: a document can't keep a reference
+// checked)".
 func JSONUnreadable(shape *Type) []string {
 	var out []string
-	var walk func(t *Type, path string)
 	at := func(path, what string) string {
 		if path == "" {
 			return what
 		}
 		return path + ": " + what
 	}
+	var walk func(t *Type, path string)
 	walk = func(t *Type, path string) {
 		t = Required(t)
 		switch t.Code {
-		case CodeBytes, CodeRef, CodeImage, CodeDoc, CodePair, CodePriority, CodeBlobRef:
+		case CodeRef:
+			out = append(out, at(path, t.String()+" (declare id: a document can't keep a reference checked)"))
+		case CodeDoc:
+			out = append(out, at(path, t.String()+" (declare the nested document's shape as a record)"))
+		case CodePriority:
+			out = append(out, at(path, t.String()+" (declare a list of records with a priority field)"))
+		case CodeBlobRef:
 			out = append(out, at(path, t.String()))
 		case CodeList, CodeArray, CodeSet, CodeFifo, CodeLifo, CodeRing:
 			walk(t.Elem, path+"[]")
+		case CodePair:
+			walk(t.Key, path+"[0]")
+			walk(t.Elem, path+"[1]")
 		case CodeMap:
-			switch k := Required(t.Key); {
-			case k.Code == CodeText, k.Code == CodeAny, literalTargets(k) != nil:
-			default:
-				out = append(out, at(path, t.String()+" (JSON object keys are text)"))
+			if k := Required(t.Key); k.Code != CodeText && k.Code != CodeAny && textTargets(k, keyFromText) == nil {
+				out = append(out, at(path, t.String()+" (JSON object keys are text; declare a list of records)"))
 			}
 			walk(t.Elem, path+"[]")
 		case CodeRecord:
@@ -652,17 +736,33 @@ func JSONUnreadable(shape *Type) []string {
 				walk(f.Type, p)
 			}
 		case CodeUnion:
+			n := len(out)
 			for _, a := range t.Alts {
-				n := len(out)
+				m := len(out)
 				walk(a, path)
-				if len(out) == n {
+				if len(out) == m {
+					out = out[:n]
 					return // some alternative is readable
 				}
-				out = out[:n]
 			}
-			out = append(out, at(path, t.String()))
+			out = append(out[:n], at(path, t.String()))
 		}
 	}
 	walk(shape, "")
+	return out
+}
+
+// JSONFormatProblems describes, for a format derived from json, each place
+// in its shape that no JSON value can fill (JSONUnreadable). It returns
+// nothing for other formats.
+func JSONFormatProblems(f Format) []string {
+	df, ok := f.(*DerivedFormat)
+	if !ok || df.table != nil || df.base.Name() != "json" {
+		return nil
+	}
+	var out []string
+	for _, w := range JSONUnreadable(df.shape) {
+		out = append(out, "format "+df.name+": JSON has no form for "+w+", so documents can only leave it out")
+	}
 	return out
 }

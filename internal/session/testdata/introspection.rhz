@@ -10,6 +10,8 @@ define kind Company closed { name: text };
 define relation works_at from Person to Company max out 1 "Employment" { since: date? };
 define format contacts : csv header "Address book";
 define format staff : csv header { name: text, email: text at 4, status: text default "active" };
+define format linked : json { title: text, owner: ref? };
+// warning: format linked: JSON has no form for owner: ref
 define index person_age on Person(age);
 define unique index person_email on Person(email);
 
@@ -61,7 +63,9 @@ show formats;
 // => "tsv" | null | "built in"
 // => "xml" | null | "built in"
 // => "contacts" | "csv" | "Address book"
+// => "linked" | "json" | ""
 // => "staff" | "csv" | ""
+// warning: format linked: JSON has no form for owner: ref
 show indexes;
 // => "person_age" | "Person" | "index" | "age" | "ready"
 // => "person_email" | "Person" | "unique" | "email" | "ready"

@@ -461,13 +461,36 @@ func TestJSONFormatDeclaredTypes(t *testing.T) {
 		`d"2026-12-08" | true | {"x", "y"} | null`)
 	s.wantErr(`create Fact { claim: "b", src: "{\"url\": \"u\", \"retrieved\": \"Dec 8\", \"tags\": []}" }`,
 		"type", `record field "retrieved": invalid date "Dec 8"`)
-	res, err := s.exec(`define format photo : json { caption: text, data: bytes? }`)
-	if err != nil {
-		t.Fatal(err)
+	// Bytes from base64 and pairs from [key, value] arrays.
+	s.run(`define format photo : json { caption: text, data: bytes?, size: pair<int, int>? };
+		define kind Pic { p: doc<photo> }`)
+	s.run(`create Pic { p: "{\"caption\": \"c\", \"data\": \"aGk=\", \"size\": [2, 3]}" }`)
+	s.want(`find Pic x | show x.p->caption, x.p->data, x.p->size`, `"c" | x"6869" | 2 => 3`)
+
+	// Places JSON can't fill are warned about where the format is defined,
+	// and wherever a kind or relation type uses it.
+	warns := func(src string, want ...string) {
+		t.Helper()
+		res, err := s.exec(src)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		var got []string
+		for _, w := range res.Warnings {
+			got = append(got, w.Msg)
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s:\n got %q\nwant %q", src, got, want)
+		}
 	}
-	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Msg, "JSON has no form for data: bytes") {
-		t.Errorf("warnings: %v", res.Warnings)
-	}
-	s.run(`define kind Pic { p: doc<photo> }; create Pic { p: "{\"caption\": \"c\"}" }`)
-	s.want(`find Pic x | show x.p->caption`, `"c"`)
+	const problem = "format linked: JSON has no form for owner: ref (declare id: a document can't keep a reference checked), so documents can only leave it out"
+	warns(`define format linked : json { title: text, owner: ref? }`, problem)
+	warns(`define kind Note { body: doc<linked>, more: list<doc<linked>>?, plain: doc<source>? }`,
+		"Note.body: "+problem, "Note.more: "+problem)
+	warns(`alter kind Note add extra : doc<linked>?`, "Note.extra: "+problem)
+	warns(`alter kind Note add fine : doc<source>?`)
+	warns(`define relation cites from Note to Note { why: doc<linked>? }`, "cites.why: "+problem)
+	warns(`alter relation cites add how : doc<linked>?`, "cites.how: "+problem)
+	s.run(`create Note { body: "{\"title\": \"t\"}" }`)
+	s.wantErr(`create Note { body: "{\"title\": \"t\", \"owner\": \"x\"}" }`, "type", `record field "owner"`)
 }

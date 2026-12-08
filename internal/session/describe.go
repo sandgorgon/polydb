@@ -427,6 +427,11 @@ func (s *env) show(qc *query.Context, st *lang.ShowStmt) (*query.Result, error) 
 		}
 		for _, f := range cat.Formats() {
 			add(r, f.Name, f.Base, f.Doc)
+			if df, ok := cat.Format(f.Name); ok {
+				for _, m := range value.JSONFormatProblems(df) {
+					r.Warnings = append(r.Warnings, &lang.Error{Pos: st.Position(), Code: "warning", Msg: m})
+				}
+			}
 		}
 		return r, nil
 	case "alters":

@@ -197,10 +197,13 @@ A format is a named entry in a database's catalog. There are two kinds:
 A **derived format based on json** reads values as its shape declares them where JSON has no such type:
 
 - **Numbers** are read exactly where the shape expects a decimal: `"total": 2.50` in a `decimal(12,2)` field is `2.50`, not the float 2.5 (decided 2026-11-22). Elsewhere, numbers follow the json rules above.
-- **Strings** where the shape expects a `time`, `date`, `duration` or `id` are read as that type, written as a text literal of the type is written to a field (§10.1): `"2026-12-08"` in a `date` field is a date, `"2026-12-08T10:00:00Z"` a time, `"1h30m"` a duration (decided 2026-12-08). A string in another form is an error, naming the field. Where a union offers several of these types and not `text`, the first the string parses as is used; where it offers `text` or `any`, strings stay text. Object keys of a `map<date, …>` (or time, duration, id) are read the same way.
-- **Arrays** where the shape expects a `set` are read as sets: repeats are dropped and elements sorted.
+- **Strings** where the shape expects a `time`, `date`, `duration` or `id` are read as that type, written as a text literal of the type is written to a field (§10.1): `"2026-12-08"` in a `date` field is a date, `"2026-12-08T10:00:00Z"` a time, `"1h30m"` a duration (decided 2026-12-08). Where it expects `bytes` or an `image`, a string is read as base64, in the standard or the URL-safe alphabet, with or without padding; an image is then checked as on any write (§5). A string in another form is an error, naming the field. Where a union offers several of these types and not `text`, the first the string parses as is used; where it offers `text` or `any`, strings stay text.
+- **Arrays** where the shape expects a `set` are read as sets: repeats are dropped and elements sorted. Where it expects a `pair`, a two-element array `[key, value]` is read as a pair.
+- **Object keys** of a map are read as its key type: a `map<date, …>` (or time, duration, id) as above, a `map<bytes, …>` from base64, and a map keyed by `int`, `bigint`, `float`, `decimal` or `bool` from the key's text form, so `{"1": "a"}` fills a `map<int, text>`.
 
-The stored text is unchanged; only the parsed value is typed, so `f.src->retrieved` is a `date` that compares with `d"…"`. Types with no JSON form (`bytes`, `ref`, `image`, `doc`, `pair`, `queue.priority`, maps with other keys than text, dates, times, durations or ids) can still be declared, but documents can only leave them out; `define format` warns about each.
+The stored text is unchanged; only the parsed value is typed, so `f.src->retrieved` is a `date` that compares with `d"…"`.
+
+A few types have no JSON form: `ref` (a reference in a document's text couldn't be kept checked; declare `id`), `doc` (declare the nested document's shape as a record), `queue.priority` (declare a list of records with a priority field), and maps keyed by pairs, records or arrays. They can still be declared, but documents can only leave them out. The database warns about each such place when the format is defined, when a kind or relation type declares a field of the format (at any depth, as in `list<doc<F>>`), and in `show formats`.
 
 ### 6.3 Table formats
 

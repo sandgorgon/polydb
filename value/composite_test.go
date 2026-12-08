@@ -2,6 +2,8 @@ package value
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/gif"
@@ -404,17 +406,52 @@ func TestDerivedFormatDeclaredTypes(t *testing.T) {
 	}
 }
 
+// Bytes and images are read from base64, pairs from [key, value] arrays,
+// and map keys from their text form.
+func TestDerivedFormatBinaryPairsKeys(t *testing.T) {
+	img := pngBytes(t, 2, 3)
+	f := must(NewDerivedFormat("blob", jsonFormat(), MustParseType(
+		"record{b: bytes, u: bytes, i: image?, p: pair<date, int>, n: map<int, text>, "+
+			"d: map<decimal, bool>, k: map<bool, int>, s: set<bytes>}")))
+	v, err := f.Parse(`{"b": "aGk/Pz4+", "u": "aGk_Pz4-", "i": "` + base64.StdEncoding.EncodeToString(img) + `",
+		"p": ["2026-12-08", 3], "n": {"2": "b", "10": "a"}, "d": {"1.50": true}, "k": {"true": 1},
+		"s": ["aGk=", "aGk"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{b: x"68693f3f3e3e", u: x"68693f3f3e3e", i: cast(x"` + hex.EncodeToString(img) + `" as image), ` +
+		`p: (d"2026-12-08" => 3), n: {2: "b", 10: "a"}, d: {1.50d: true}, k: {true: 1}, s: {x"6869"}}`
+	if v.String() != want {
+		t.Errorf("got  %s\nwant %s", v, want)
+	}
+	for doc, msg := range map[string]string{
+		`{"b": "a!", "u": "", "p": ["2026-12-08", 1], "n": {}, "d": {}, "k": {}, "s": []}`:            `record field "b": invalid base64`,
+		`{"b": "", "u": "", "i": "aGk=", "p": ["2026-12-08", 1], "n": {}, "d": {}, "k": {}, "s": []}`: `record field "i"`,
+		`{"b": "", "u": "", "p": [1], "n": {}, "d": {}, "k": {}, "s": []}`:                            `record field "p": a pair is written as a [key, value] array, not 1 elements`,
+		`{"b": "", "u": "", "p": ["x", 1], "n": {}, "d": {}, "k": {}, "s": []}`:                       `record field "p": pair key: invalid date "x"`,
+		`{"b": "", "u": "", "p": ["2026-12-08", 1], "n": {"x": ""}, "d": {}, "k": {}, "s": []}`:       `record field "n": map key "x"`,
+		`{"b": "", "u": "", "p": ["2026-12-08", 1], "n": {" 1": ""}, "d": {}, "k": {}, "s": []}`:      `record field "n": map key " 1"`,
+	} {
+		if _, err := f.Parse(doc); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: got %v, want an error with %q", doc, err, msg)
+		}
+	}
+}
+
 func TestJSONUnreadable(t *testing.T) {
 	for typ, want := range map[string]string{
-		"record{a: text, b: date, c: set<id>, d: map<date, int>, e: union<bytes | text>}": "",
-		"record{photo: bytes?}":                              "photo: bytes",
-		"record{owner: ref, a: list<record{p: image}>}":      "owner: ref; a[].p: image",
-		"record{m: map<int, text>}":                          "m: map<int, text> (JSON object keys are text)",
-		"record{u: union<bytes | ref>}":                      "u: union<bytes | ref>",
-		"record{q: queue.priority<int>, p: pair<int, text>}": "q: queue.priority<int>; p: pair<int, text>",
+		"record{a: text, b: date, c: set<id>, d: map<date, int>, e: union<bytes | text>, f: bytes, " +
+			"g: image?, h: pair<int, text>, i: map<int, bool>, j: queue.fifo<int>}": "",
+		"record{owner: ref}":                                    "owner: ref (declare id: a document can't keep a reference checked)",
+		"record{a: list<record{p: ref<Person>?}>}":              "a[].p: ref<Person> (declare id: a document can't keep a reference checked)",
+		"record{d: doc<json>}":                                  "d: doc<json> (declare the nested document's shape as a record)",
+		"record{q: queue.priority<int>}":                        "q: queue.priority<int> (declare a list of records with a priority field)",
+		"record{m: map<pair<int, int>, text>}":                  "m: map<pair<int, int>, text> (JSON object keys are text; declare a list of records)",
+		"record{p: pair<int, ref>}":                             "p[1]: ref (declare id: a document can't keep a reference checked)",
+		"record{u: union<ref | doc<json>>, v: union<ref | id>}": "u: union<ref | doc<json>>",
 	} {
 		if got := strings.Join(JSONUnreadable(MustParseType(typ)), "; "); got != want {
-			t.Errorf("%s: got %q, want %q", typ, got, want)
+			t.Errorf("%s:\n got %q\nwant %q", typ, got, want)
 		}
 	}
 }
@@ -538,4 +575,32 @@ func TestDocAndImageLiterals(t *testing.T) {
 	if !strings.HasPrefix(img.String(), `cast(x"89504e47`) || !strings.HasSuffix(img.String(), `" as image)`) {
 		t.Errorf("got %s", img)
 	}
+}
+
+// FuzzDerivedJSON checks that reading a document by a shape never panics,
+// and that what it accepts conforms to the shape unchanged.
+func FuzzDerivedJSON(f *testing.F) {
+	shape := MustParseType("record{d: date?, t: time?, u: duration?, i: id?, b: bytes?, n: decimal?, " +
+		"s: set<union<date | int>>?, p: pair<date, bytes>?, m: map<int, list<time>>?, k: map<bool, date>?, x: any}")
+	df := must(NewDerivedFormat("fz", jsonFormat(), shape))
+	for _, s := range []string{
+		`{}`, `{"d": "2026-12-08", "t": "2026-12-08T10:00:00+02:00", "u": "-1h2m3.5s", "i": "01JEXAMP1E0000000000000000"}`,
+		`{"b": "aGk-_w", "n": 2.50, "s": ["2026-01-01", 3, 3], "p": ["2026-12-08", "aGk="]}`,
+		`{"m": {"-1": ["2026-12-08T00:00:00Z"]}, "k": {"true": "2026-12-08"}, "x": [1, "a"]}`,
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		v, err := df.Parse(s)
+		if err != nil {
+			return
+		}
+		w, err := Conform(v, shape)
+		if err != nil {
+			t.Fatalf("%s: parsed %s, which doesn't conform: %v", s, v, err)
+		}
+		if !Equal(v, w) {
+			t.Fatalf("%s: conforming changed %s to %s", s, v, w)
+		}
+	})
 }
