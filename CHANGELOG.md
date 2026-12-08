@@ -7,6 +7,11 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Added
 
+- **Parameters convert on writes as literals do.** A text parameter
+  written to a `doc<F>`, `time`, `date`, `duration` or `id` field is
+  parsed as that type, and an ID parameter written to a `ref` field
+  becomes a reference (its target checked as usual). Before, these needed
+  `cast($p as doc<F>)` or a client-side `Ref` value.
 - **`alter kind K set history [keep d]` and `alter kind K drop history`**
   turn a kind's history on, change its retention, or turn it off; before,
   only a field's history could be changed after `define kind`. Turning it

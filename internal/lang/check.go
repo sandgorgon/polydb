@@ -52,8 +52,9 @@ type Column struct {
 type Info struct {
 	// Types is the static type of every checked expression.
 	Types map[Expr]Static
-	// Consts holds literals converted for a field write (spec/types.md
-	// §10.1): text to time, date, duration, id or doc, and IDs to refs.
+	// Consts holds literals and parameters converted for a field write
+	// (spec/types.md §10.1): text to time, date, duration, id or doc, and
+	// IDs to refs.
 	Consts map[Expr]value.Value
 	// Refs says what each bare name, and each expression naming a show
 	// column, refers to.
