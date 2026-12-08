@@ -535,3 +535,23 @@ func TestParamsConvertOnWrite(t *testing.T) {
 	// Elsewhere a parameter keeps its type.
 	s.wantErr(`find Fact f | show f.seen = $bad`, "type", "")
 }
+
+// Relation properties take defaults as kind fields do: used when relate
+// doesn't give the property, and given to existing relations when alter
+// adds a property with one.
+func TestRelationPropertyDefaults(t *testing.T) {
+	s := newSession(t)
+	s.run(`define kind P { name: text };
+		define relation rates from P to P { score: int default 3 check score between 1 and 5, note: text? };
+		create P @a { name: "a" }; create P @b { name: "b" }; create P @c { name: "c" }`)
+	s.run(`relate @a ~rates~> @b; relate @a ~rates{score: 5}~> @c`)
+	s.want(`find @a as x | follow x ~rates r~> y | sort y.name | show y.name, r.score`, `"b" | 3; "c" | 5`)
+	s.run(`alter relation rates add source : text default "import"`)
+	s.want(`find @a as x | follow x ~rates r~> y | sort y.name | show r.source`, `"import"; "import"`)
+	s.run(`relate @b ~rates{source: "user"}~> @c`)
+	s.want(`find @b as x | follow x ~rates r~> y | show r.score, r.source`, `3 | "user"`)
+	s.wantErr(`alter relation rates add weight : int`, "constraint", "needs property weight")
+	s.wantErr(`define relation bad from P to P { n: int default "x" }`, "type", "")
+	s.run(`define relation bad2 from P to P { n: int default 9 check n < 5 }`)
+	s.wantErr(`relate @a ~bad2~> @b`, "constraint", "check failed")
+}

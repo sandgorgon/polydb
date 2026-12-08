@@ -7,6 +7,11 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Added
 
+- **`default` on relation properties**, as on kind fields: used when
+  `relate` doesn't give the property, and given to existing relations
+  when `alter relation … add` adds a property with one. The spec already
+  said properties take the same options as fields, but a default was
+  refused.
 - **Parameters convert on writes as literals do.** A text parameter
   written to a `doc<F>`, `time`, `date`, `duration` or `id` field is
   parsed as that type, and an ID parameter written to a `ref` field

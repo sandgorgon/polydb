@@ -402,8 +402,15 @@ func (tx *Tx) checkRelationsFit(typeID value.ID) error {
 		for k, v := range rel.Props.All() {
 			props[k.(value.Text).Go()] = v
 		}
-		if _, err := tx.relationProps(rt, props); err != nil {
+		pm, err := tx.relationProps(rt, props)
+		if err != nil {
 			return err
+		}
+		if pm.Len() > rel.Props.Len() {
+			// A property added with a default: existing relations get it,
+			// as existing entities get a field added with one.
+			rel.Props = pm
+			tx.t.Set(keys.Relation(rel.ID), keys.EncodeRelation(rel))
 		}
 		out[rel.From]++
 		in[rel.To]++
