@@ -59,6 +59,19 @@ create Pet { name: "rex", owner: @o };
 		t.Errorf("top:\n%s", got)
 	}
 
+	// A limit with no sort before it stops the scan once it has its rows:
+	// at the second match, not after all 3000 people.
+	got = explain(`analyze find P p | where p.age = 3 | limit 2 | show p.name`)
+	want = `"find" | "p: scan kind P" | 3000 | 2 | null
+"source" | "the rows the source produced" | null | 2 | T
+"where" | "where p.age = 3 (checked at the source)" | null | null | null
+"limit" | "limit 2 (streamed with the source)" | null | 2 | null
+"show" | "show p.name" | null | 2 | T
+"total" | "" | null | 2 | T`
+	if got != want {
+		t.Errorf("streamed:\n%s\nwant\n%s", got, want)
+	}
+
 	// Inside the transaction that defines it, a big kind's index is still
 	// building, so a scan answers and explain says why.
 	got = explain(`find P p | where p.age = 3 | show p.name`)

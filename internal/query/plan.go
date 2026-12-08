@@ -1200,19 +1200,36 @@ type srow struct {
 }
 
 // runPlan produces a planned source's rows, with its where steps applied.
-func (x *executor) runPlan(pl *lang.Pipeline, p *plan) ([]prow, error) {
+func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) error {
 	for _, kv := range pl.Source.Vars {
 		if kv.Kind != "" {
 			k, _ := x.tx.Catalog().Kind(kv.Kind)
 			if err := x.need(pl, security.Read, k); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
+	// A row passes to emit once its where steps hold. In the order the
+	// levels bind, rows come in source order unless the planner permuted
+	// the variables or read a top-N, so only then are they collected and
+	// sorted first.
+	pass := func(r srow) error {
+		if r.dirty {
+			keep, err := x.recheck(pl.Steps[:p.consumed], r.vars)
+			if err != nil || !keep {
+				return err
+			}
+		}
+		return emit(prow{vars: r.vars})
+	}
+	sorted := p.permuted || p.top != nil
 	var out []srow
 	var walk func(i int, r srow) error
 	walk = func(i int, r srow) error {
 		if i == len(p.levels) {
+			if !sorted {
+				return pass(r)
+			}
 			out = append(out, r)
 			return nil
 		}
@@ -1244,9 +1261,9 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan) ([]prow, error) {
 		err = walk(0, srow{vars: lang.Row{}, ids: make([]value.ID, len(pl.Source.Vars))})
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if p.permuted || p.top != nil {
+	if sorted {
 		slices.SortStableFunc(out, func(a, b srow) int {
 			for i := range a.ids {
 				if c := bytes.Compare(a.ids[i][:], b.ids[i][:]); c != 0 {
@@ -1256,20 +1273,12 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan) ([]prow, error) {
 			return 0
 		})
 	}
-	rows := make([]prow, 0, len(out))
 	for _, r := range out {
-		if r.dirty {
-			keep, err := x.recheck(pl.Steps[:p.consumed], r.vars)
-			if err != nil {
-				return nil, err
-			}
-			if !keep {
-				continue
-			}
+		if err := pass(r); err != nil {
+			return err
 		}
-		rows = append(rows, prow{vars: r.vars})
 	}
-	return rows, nil
+	return nil
 }
 
 // bindLevel binds a level's variable to an entity and checks the level's

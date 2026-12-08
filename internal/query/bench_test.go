@@ -82,37 +82,37 @@ define index o_owner on O(owner);
 	for _, c := range []struct {
 		name, q string
 		plain   bool
+		limit   bool // also run every step to the end (/full)
 	}{
-		{"unique", `find P p | where p.email = "e777" | show p.age`, true},
-		{"equal", `find P p | where p.age = 7 | show count()`, true},
-		{"range", `find P p | where p.age >= 85 | show count()`, true},
-		{"two_fields", `find P p | where p.city = "c3" and p.age < 10 | show count()`, true},
-		{"search", `find P p | where search(p.bio, "w77 alpha") | show count()`, true},
-		{"search_common", `find P p | where search(p.bio, "alpha") | show count()`, true},
-		{"top", `find P p | sort p.age desc, p.email | limit 10 | show p.email`, true},
-		{"scan", `find P p | where p.email ends with "77" | show count()`, true},
-		{"join_one", `find P p, O o | where o.owner = p and p.email = "e7770" | show o.total`, false},
-		{"join_many", `find P p, O o | where o.owner = p and p.age = 30 | show count()`, false},
-		{"follow", `find P p | where p.city = "c3" | follow p ~knows~> P f | show count()`, false},
-		{"follow_show", `find P p | where p.city = "c3" | follow p ~knows~> P f | show p.email, f.email, f.age`, false},
-		{"follow_sum", `find P p | where p.city = "c3" | follow p ~knows k~> P f | group by f.age as a | show a, sum(k.since)`, false},
+		{"unique", `find P p | where p.email = "e777" | show p.age`, true, false},
+		{"equal", `find P p | where p.age = 7 | show count()`, true, false},
+		{"range", `find P p | where p.age >= 85 | show count()`, true, false},
+		{"two_fields", `find P p | where p.city = "c3" and p.age < 10 | show count()`, true, false},
+		{"search", `find P p | where search(p.bio, "w77 alpha") | show count()`, true, false},
+		{"search_common", `find P p | where search(p.bio, "alpha") | show count()`, true, false},
+		{"top", `find P p | sort p.age desc, p.email | limit 10 | show p.email`, true, false},
+		{"scan", `find P p | where p.email ends with "77" | show count()`, true, false},
+		{"join_one", `find P p, O o | where o.owner = p and p.email = "e7770" | show o.total`, false, false},
+		{"join_many", `find P p, O o | where o.owner = p and p.age = 30 | show count()`, false, false},
+		{"follow", `find P p | where p.city = "c3" | follow p ~knows~> P f | show count()`, false, false},
+		{"follow_show", `find P p | where p.city = "c3" | follow p ~knows~> P f | show p.email, f.email, f.age`, false, false},
+		{"follow_sum", `find P p | where p.city = "c3" | follow p ~knows k~> P f | group by f.age as a | show a, sum(k.since)`, false, false},
+		{"search_limit", `find P p | where search(p.bio, "alpha") | limit 50 | show p.email`, false, true},
+		{"scan_limit", `find P p | where p.email ends with "7" | limit 50 | show p.email`, false, true},
+		{"follow_limit", `find P p | where p.city = "c3" | follow p ~knows~> P f | limit 20 | show f.email`, false, true},
 	} {
 		st, err := lang.ParseStatement(c.q)
 		if err != nil {
 			b.Fatal(err)
 		}
-		for _, noPlanner := range []bool{false, true} {
-			if noPlanner && !c.plain {
+		for _, v := range []string{"", "/plain", "/full"} {
+			if v == "/plain" && !c.plain || v == "/full" && !c.limit {
 				continue
 			}
-			name := c.name
-			if noPlanner {
-				name += "/plain"
-			}
-			b.Run(name, func(b *testing.B) {
+			b.Run(c.name+v, func(b *testing.B) {
 				for b.Loop() {
 					tx := s.db.Begin(engine.TxOptions{User: "bench"})
-					_, err := Exec(&Context{Tx: tx, NoPlanner: noPlanner}, st)
+					_, err := Exec(&Context{Tx: tx, NoPlanner: v == "/plain", NoStream: v == "/full"}, st)
 					tx.Rollback()
 					if err != nil {
 						b.Fatal(err)

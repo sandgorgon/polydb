@@ -55,6 +55,16 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Changed
 
+- **A `limit` with no sort before it stops the work early.** The
+  steps before it (`where`, `follow`, `let`, `show`, `skip`) run a row
+  at a time, and the source and each `follow` stop once the limit has
+  its rows, so `find … | where … | limit 50` reads until it finds 50
+  matches instead of reading everything first: 16–20× faster on a
+  20,000-entity scan, 26× on a follow. Rows and order are unchanged.
+  As with the planner, an error that only a row past the limit would
+  have raised no longer happens. `explain analyze` marks such steps
+  `(streamed with the source)`. A search with a limit still reads
+  every match from the text index (see ranked search).
 - **Faster queries that follow relations or search text.** Results
   are unchanged; only less is read:
   - Rows a full-text index finds aren't checked with `search()` again,
