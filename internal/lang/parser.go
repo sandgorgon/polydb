@@ -210,7 +210,7 @@ func (p *parser) optDoc(bare bool) (*string, error) {
 // mean" suggestions.
 var statementWords = []string{"create", "drop", "use", "set", "define", "alter", "update", "delete", "relate",
 	"unrelate", "push", "pop", "find", "begin", "commit", "rollback", "grant", "revoke", "describe", "show",
-	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild"}
+	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge"}
 
 // ===== statements =====
 
@@ -352,6 +352,18 @@ func (p *parser) statement() (Stmt, error) {
 		path, err := p.expr()
 		return &Restore{at, n, path}, err
 	}
+	if t.Kind == Ident && !t.Quoted && t.Text == "purge" {
+		at := p.at()
+		p.advance()
+		if err := p.expect("history"); err != nil {
+			return nil, err
+		}
+		if err := p.expect("of"); err != nil {
+			return nil, err
+		}
+		tg, err := p.target()
+		return &PurgeHistory{At: at, Target: tg}, err
+	}
 	if t.Kind == Ident && !t.Quoted && t.Text == "analyze" {
 		at := p.at()
 		p.advance()
@@ -434,7 +446,15 @@ func (p *parser) statement() (Stmt, error) {
 	case "delete":
 		p.advance()
 		tg, err := p.target()
-		return &Delete{at, tg}, err
+		if err != nil {
+			return nil, err
+		}
+		d := &Delete{At: at, Target: tg}
+		if p.acceptWord("purge") {
+			d.Purge = true
+			err = p.expect("history")
+		}
+		return d, err
 	case "relate":
 		return p.relate()
 	case "unrelate":
@@ -1683,12 +1703,12 @@ func (p *parser) step() (Step, error) {
 			return nil, err
 		}
 		return &UnionStep{at, sub}, p.expect(")")
-	case t.Is("update"), t.Is("delete"), t.Is("unrelate"), t.Is("push"), t.Is("pop"):
+	case t.Is("update"), t.Is("delete"), t.Is("unrelate"), t.Is("push"), t.Is("pop"), t.IsWord("purge"):
 		s, err := p.statement()
 		return &DataStep{at, s}, err
 	}
 	words := []string{"where", "follow", "match", "let", "group", "having", "sort", "distinct", "skip", "limit",
-		"show", "bind", "union", "update", "delete", "unrelate", "push", "pop"}
+		"show", "bind", "union", "update", "delete", "purge", "unrelate", "push", "pop"}
 	if t.Kind == Ident || t.Kind == Keyword {
 		if s := model.Suggest(strings.ToLower(t.Text), words); s != "" {
 			return nil, syntaxErr(t.Pos, "unknown pipeline step %s (did you mean %s?)", t.Text, s)

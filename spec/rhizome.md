@@ -677,6 +677,9 @@ find Person p as of t"2026-01-01T00:00:00Z" | show p.name, p.salary;
   - deleted entities, once they've been deleted for longer than any of their kind's fields keeps history.
 
   The sweep never changes what `history` or an `as of` read within the retention returns. After each sweep, the blob store's collector frees the large values that only the removed versions referenced (types.md §13.1).
+- **Purging one entity's history** (decided 2026-12-08). Retention suits keeping history; an erasure request needs a person's past gone now. `delete @p purge history;` deletes the entity and everything its history holds, and `purge history of x;` does the same for an entity deleted earlier, or for a current one. Both work as pipeline steps (`find Person p | where p.email = $e | delete p purge history`) and need admin on the database, whatever kinds the user may read. They remove the entity's stored versions and its life record in the statement's transaction, so no `history` or `as of` read finds it afterwards; for a current entity, history starts again with its current values, and reads as of an earlier time don't find it. A purge reports one entity affected, or none when there was no history to remove. The server logs each purge that commits: the user, database, entity ID and number of versions, never values.
+
+  A purge doesn't reach copies outside the database's current data: backups and exports made before it, and the storage files, from which the removed versions disappear as compaction rewrites them. The large values only those versions held are freed by the collector, which runs after each sweep.
 
 ---
 
@@ -897,7 +900,7 @@ drop_stmt      = "drop" ( "kind" | "relation" | "format" | "index" | "user" | "r
 
 (* ----- Data ----- *)
 data_stmt      = create_stmt | update_stmt | delete_stmt | relate_stmt
-               | unrelate_stmt | push_stmt | pop_stmt ;
+               | unrelate_stmt | push_stmt | pop_stmt | purge_stmt ;
 
 create_stmt    = "create" [ ident ] [ handle ]
                  "{" [ init { "," init } ] "}" { add_clause } ;
@@ -920,7 +923,8 @@ assignment     = lvalue assign_op expr ;
 lvalue         = ( ident | "::" ident ) { "." ident | "[" expr "]" } ;
 assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "++=" | "--=" ;
 
-delete_stmt    = "delete" target ;
+delete_stmt    = "delete" target [ "purge" "history" ] ;
+purge_stmt     = "purge" "history" "of" target ;         (* needs admin on the database *)
 relate_stmt    = "relate" node_ref edge node_ref [ "as" handle ] ;
 unrelate_stmt  = "unrelate" ( node_ref edge node_ref | target ) ;
 node_ref       = target [ "." ident ] ;                 (* entity, or one of its fields *)
@@ -947,7 +951,7 @@ step           = "where" expr
                | "show" show_item { "," show_item }
                | "bind" ident "as" handle
                | "union" "(" pipeline ")"
-               | update_stmt | delete_stmt | unrelate_stmt | push_stmt | pop_stmt ;
+               | update_stmt | delete_stmt | purge_stmt | unrelate_stmt | push_stmt | pop_stmt ;
 sort_key       = expr [ "asc" | "desc" ] ;
 show_item      = expr [ "as" ident ] ;
 

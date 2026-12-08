@@ -7,6 +7,14 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Added
 
+- **Purging one entity's history**, for erasure requests that can't wait
+  for retention: `delete @p purge history` deletes an entity with its
+  history, and `purge history of x` removes the history of an entity
+  deleted earlier, or of a current one (whose history then starts again
+  from its current values). Both work as pipeline steps, need admin on
+  the database, and are logged by the server (user, database, entity ID,
+  versions removed; never values). Backups made before, and the storage
+  files until compaction rewrites them, still hold the removed versions.
 - **`default` on relation properties**, as on kind fields: used when
   `relate` doesn't give the property, and given to existing relations
   when `alter relation … add` adds a property with one. The spec already

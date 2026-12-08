@@ -34,6 +34,7 @@ func (*Drop) stmt()           {}
 func (*Create) stmt()         {}
 func (*Update) stmt()         {}
 func (*Delete) stmt()         {}
+func (*PurgeHistory) stmt()   {}
 func (*Relate) stmt()         {}
 func (*Unrelate) stmt()       {}
 func (*Push) stmt()           {}
@@ -269,6 +270,13 @@ type LStep struct {
 }
 
 type Delete struct {
+	At
+	Target Expr
+	Purge  bool // delete … purge history: its history goes too
+}
+
+// PurgeHistory removes an entity's stored history: purge history of x.
+type PurgeHistory struct {
 	At
 	Target Expr
 }
@@ -558,7 +566,7 @@ type UnionStep struct {
 // DataStep ends a pipeline with a data change applied to every row.
 type DataStep struct {
 	At
-	Stmt Stmt // *Update, *Delete, *Unrelate, *Push or *Pop
+	Stmt Stmt // *Update, *Delete, *PurgeHistory, *Unrelate, *Push or *Pop
 }
 
 // ===== Graph patterns =====
