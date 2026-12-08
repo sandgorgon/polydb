@@ -1361,6 +1361,10 @@ func (x *executor) candidates(pl *lang.Pipeline, lv *level, f *lang.Frame) ([]va
 		if !ok {
 			return x.scanLevel(pl, lv)
 		}
+		// The index matches with search()'s own rules (FuzzSearch checks
+		// they agree), so its entities needn't run search() again, which
+		// would load and tokenize the text of every match.
+		lv.skip = []lang.Expr{p.cond}
 		ids = slices.Clone(ids)
 	case pathIndex:
 		rs, answered, ok := p.ranges, p.answered, true

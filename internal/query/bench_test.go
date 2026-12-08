@@ -10,10 +10,11 @@ import (
 	"github.com/sandgorgon/polydb/value"
 )
 
-// BenchmarkQueries times common query shapes on 20,000 people and 2,000
-// orders, with the planner and, for single kinds, without it (joins
-// without it take minutes), in memory and on disk (a 4 MiB memtable, so
-// the data is in tables, read through the block cache).
+// BenchmarkQueries times common query shapes on 20,000 people (each
+// knowing five others in their city) and 2,000 orders, with the planner
+// and, for single kinds, without it (joins without it take minutes), in
+// memory and on disk (a 4 MiB memtable, so the data is in tables, read
+// through the block cache).
 func BenchmarkQueries(b *testing.B) {
 	for _, disk := range []bool{false, true} {
 		name := "memory"
@@ -45,6 +46,7 @@ define kind O { owner: ref<P>, total: int };
 define index o_owner on O(owner);
 `)
 	words := []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"}
+	ids := make([]value.ID, 20000)
 	err := s.db.Update(func(tx *engine.Tx) error {
 		for i := range 20000 {
 			id, err := tx.Create("P", engine.Fields{
@@ -56,8 +58,18 @@ define index o_owner on O(owner);
 			if err != nil {
 				return err
 			}
+			ids[i] = id
 			if i%10 == 0 {
 				if _, err := tx.Create("O", engine.Fields{"owner": value.Ref{Target: id}, "total": value.Int(int64(i))}); err != nil {
+					return err
+				}
+			}
+		}
+		// Each person knows five others in their own city.
+		for i, id := range ids {
+			for k := range 5 {
+				j := (i + 50*(k+1)) % len(ids)
+				if _, err := tx.Relate(id, "knows", ids[j], engine.Fields{"since": value.Int(int64(2000 + (i+k)%25))}); err != nil {
 					return err
 				}
 			}
@@ -76,10 +88,14 @@ define index o_owner on O(owner);
 		{"range", `find P p | where p.age >= 85 | show count()`, true},
 		{"two_fields", `find P p | where p.city = "c3" and p.age < 10 | show count()`, true},
 		{"search", `find P p | where search(p.bio, "w77 alpha") | show count()`, true},
+		{"search_common", `find P p | where search(p.bio, "alpha") | show count()`, true},
 		{"top", `find P p | sort p.age desc, p.email | limit 10 | show p.email`, true},
 		{"scan", `find P p | where p.email ends with "77" | show count()`, true},
 		{"join_one", `find P p, O o | where o.owner = p and p.email = "e7770" | show o.total`, false},
 		{"join_many", `find P p, O o | where o.owner = p and p.age = 30 | show count()`, false},
+		{"follow", `find P p | where p.city = "c3" | follow p ~knows~> P f | show count()`, false},
+		{"follow_show", `find P p | where p.city = "c3" | follow p ~knows~> P f | show p.email, f.email, f.age`, false},
+		{"follow_sum", `find P p | where p.city = "c3" | follow p ~knows k~> P f | group by f.age as a | show a, sum(k.since)`, false},
 	} {
 		st, err := lang.ParseStatement(c.q)
 		if err != nil {

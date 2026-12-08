@@ -566,6 +566,33 @@ func (tx *Tx) Get(id value.ID) (*Entity, error) {
 	return out, nil
 }
 
+// EntityKind reads an entity's kind (nil for kindless) without loading
+// its fields, for queries that only need to know what a node is, such as
+// a follow checking the kind it arrives at. isEntity is false when id
+// isn't an entity.
+func (tx *Tx) EntityKind(id value.ID) (kind *model.Kind, isEntity bool, err error) {
+	b, ok, err := tx.get(keys.Entity(id))
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	kid, err := keys.EntityKind(b)
+	if err != nil {
+		return nil, false, wrap(CodeInternal, err)
+	}
+	if kid.IsZero() {
+		return nil, true, nil
+	}
+	if kind, ok = tx.Catalog().KindByID(kid); !ok {
+		return nil, false, errorf(CodeInternal, "entity %s has unknown kind %s", id, kid)
+	}
+	if !tx.alterJob {
+		if k, ok := tx.db.rewriting(kind.ID); ok {
+			kind = k // as Get shows it while the kind is rewritten
+		}
+	}
+	return kind, true, nil
+}
+
 // EntityField reads one field of an entity without loading the others:
 // the entity's kind (nil for kindless) and the field's value, nil when
 // the field is absent. isEntity is false when id isn't an entity.
@@ -583,16 +610,26 @@ func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.V
 			return nil, nil, false, errorf(CodeInternal, "entity %s has unknown kind %s", id, kid)
 		}
 	}
+	if v, err = tx.FieldValue(id, kind, name); err != nil {
+		return nil, nil, false, err
+	}
+	return kind, v, true, nil
+}
+
+// FieldValue reads one field of an entity whose kind the caller already
+// has (from EntityKind or EntityField): its value, nil when absent.
+func (tx *Tx) FieldValue(id value.ID, kind *model.Kind, name string) (value.Value, error) {
 	fb, ok, err := tx.get(keys.Field(id, name))
 	if err != nil || !ok {
-		return kind, nil, true, err
+		return nil, err
 	}
 	f, err := keys.DecodeField(id, name, fb, tx.Catalog())
 	if err != nil {
-		return nil, nil, false, wrap(CodeInternal, err)
+		return nil, wrap(CodeInternal, err)
 	}
-	if v, err = tx.lazy(f.Value); err != nil {
-		return nil, nil, false, err
+	v, err := tx.lazy(f.Value)
+	if err != nil {
+		return nil, err
 	}
 	if kind != nil && !tx.alterJob {
 		if k, ok := tx.db.rewriting(kind.ID); ok {
@@ -600,12 +637,12 @@ func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.V
 			f.Value = v
 			normalize(st, k)
 			if nf, ok := st.fields[name]; ok {
-				return kind, nf.Value, true, nil
+				return nf.Value, nil
 			}
-			return kind, nil, true, nil
+			return nil, nil
 		}
 	}
-	return kind, v, true, nil
+	return v, nil
 }
 
 // Exists reports whether id names an entity, field or relation, and which.

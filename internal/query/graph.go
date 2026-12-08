@@ -7,38 +7,132 @@ import (
 	"github.com/sandgorgon/polydb/value"
 )
 
-// graph implements lang.Graph on a transaction. Entities are cached for
-// the statement, up to cacheLimit at a time; writes reset the cache.
-// The first field read from an entity reads only that field; reading
-// it again loads and caches the whole entity, so a scan that touches
-// each entity once stays cheap and a join that revisits them does too.
+// graph implements lang.Graph on a transaction. What a statement reads
+// is cached for the statement, up to cacheLimit entries of each kind;
+// writes reset the caches.
+//
+// Fields are read one at a time, so a query that reads two fields of
+// each of many entities reads those two, not every field. The first read
+// of an entity notes only its kind (seen), which keeps a scan reading one
+// field of each entity as cheap as it can be; from the second, the fields
+// read are kept (parts). An entity is loaded whole when something needs
+// all of it (showing the entity, its metadata) or once a query has read
+// partLimit of its fields.
+//
+// Relations a follow binds to a variable are kept for the whole
+// statement (rels), so reading their properties in later steps (a sort,
+// a sum after a group) doesn't load them again. Rows refer to them, so
+// they count with the rows against the statement's memory (relBytes),
+// rather than being dropped at cacheLimit while rows still need them.
 type graph struct {
-	tx     *engine.Tx
-	ents   map[value.ID]*engine.Entity
-	hidden map[value.ID]bool // entities the user can't read
-	seen   map[value.ID]bool // entities read once, one field at a time
-	last   lastField         // the last field read that way
-	access Access
+	tx       *engine.Tx
+	ents     map[value.ID]*engine.Entity
+	seen     map[value.ID]*model.Kind // entities read once, and their kinds
+	last     lastField                // the field read on that first visit
+	parts    map[value.ID]part
+	rels     map[value.ID]*model.Relation
+	relBytes int64
+	hidden   map[value.ID]bool // entities the user can't read
+	access   Access
 }
 
-// lastField is a field read alone, so that reading it again (two
-// conditions on one field) doesn't count as a second visit.
+// part is what has been read of an entity one field at a time: its kind
+// and those fields' values (nil when absent). The first field is kept
+// inline: most entities a query revisits have only a field or two read.
+type part struct {
+	kind *model.Kind
+	name string // the first field read; "" when none yet
+	v    value.Value
+	more map[string]value.Value
+}
+
+func (p *part) get(name string) (value.Value, bool) {
+	if p.name == name && name != "" {
+		return p.v, true
+	}
+	v, ok := p.more[name]
+	return v, ok
+}
+
+func (p *part) put(name string, v value.Value) {
+	if p.name == "" {
+		p.name, p.v = name, v
+		return
+	}
+	if p.more == nil {
+		p.more = map[string]value.Value{}
+	}
+	p.more[name] = v
+}
+
+// fields counts the fields read.
+func (p *part) fields() int {
+	if p.name == "" {
+		return 0
+	}
+	return 1 + len(p.more)
+}
+
+// lastField is the field a first visit read, so that reading it again (two
+// conditions on one field) costs nothing.
 type lastField struct {
 	id   value.ID
 	name string
 	v    value.Value
-	ok   bool
 }
 
-// cacheLimit bounds the entities a statement keeps cached, so a scan
-// over a large kind doesn't hold all of it.
+// cacheLimit bounds the entities and relations a statement keeps cached,
+// so a scan over a large kind doesn't hold all of it.
 const cacheLimit = 16384
+
+// partLimit is how many fields are read one at a time from an entity
+// before loading it whole is cheaper.
+const partLimit = 4
 
 func (g *graph) reset() {
 	clear(g.ents)
-	clear(g.hidden)
 	clear(g.seen)
 	g.last = lastField{}
+	clear(g.parts)
+	clear(g.rels)
+	g.relBytes = 0
+	clear(g.hidden)
+}
+
+// relation reads a relation, from the cache when a follow bound it.
+func (g *graph) relation(id value.ID) (*model.Relation, error) {
+	if r, ok := g.rels[id]; ok {
+		return r, nil
+	}
+	return g.tx.Relation(id)
+}
+
+// keepRelation keeps a relation a follow bound to a variable.
+func (g *graph) keepRelation(r *model.Relation) {
+	if _, ok := g.rels[r.ID]; ok {
+		return
+	}
+	if g.rels == nil {
+		g.rels = map[value.ID]*model.Relation{}
+	}
+	g.rels[r.ID] = r
+	g.relBytes += relationBytes + valueSize(r.Props)
+}
+
+// markSeen notes an entity read once, with its kind.
+func (g *graph) markSeen(id value.ID, k *model.Kind) {
+	if g.seen == nil || len(g.seen) >= cacheLimit {
+		g.seen = map[value.ID]*model.Kind{}
+	}
+	g.seen[id] = k
+}
+
+// keepPart caches what has been read of an entity.
+func (g *graph) keepPart(id value.ID, p part) {
+	if g.parts == nil || len(g.parts) >= cacheLimit {
+		g.parts = map[value.ID]part{}
+	}
+	g.parts[id] = p
 }
 
 // entity loads an entity, or reports false if id isn't one or is of a
@@ -69,6 +163,34 @@ func (g *graph) entity(id value.ID) (*engine.Entity, bool, error) {
 	return e, true, nil
 }
 
+// kindOf reports an entity's kind (nil for kindless) without loading its
+// fields, or false if id isn't an entity or is of a kind the user can't
+// read: what a pattern node needs to accept the node a follow reached.
+func (g *graph) kindOf(id value.ID) (*model.Kind, bool, error) {
+	if e, ok := g.ents[id]; ok {
+		return e.Kind, true, nil
+	}
+	if p, ok := g.parts[id]; ok {
+		return p.kind, true, nil
+	}
+	if k, ok := g.seen[id]; ok {
+		return k, true, nil
+	}
+	if g.hidden[id] {
+		return nil, false, nil
+	}
+	k, ok, err := g.tx.EntityKind(id)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	if g.access != nil && !g.access.Can(security.Read, k) {
+		g.hide(id)
+		return nil, false, nil
+	}
+	g.markSeen(id, k)
+	return k, true, nil
+}
+
 func (g *graph) hide(id value.ID) {
 	if len(g.hidden) >= cacheLimit {
 		clear(g.hidden)
@@ -87,23 +209,55 @@ func (g *graph) Field(id value.ID, name string) (value.Value, bool, error) {
 	if g.hidden[id] {
 		return value.Null, false, nil
 	}
-	if g.last.id == id && g.last.name == name {
-		// The same field again, as in p.n >= $a and p.n < $b.
-		return g.last.v, g.last.ok, nil
+	found := func(v value.Value) (value.Value, bool, error) {
+		if v == nil {
+			return value.Null, false, nil
+		}
+		return v, true, nil
 	}
-	if g.seen[id] {
-		// The second visit: load and cache the whole entity.
-		if e, ok, err := g.entity(id); err != nil || ok {
-			if err != nil {
-				return nil, false, err
+	if g.last.id == id && g.last.name == name {
+		return found(g.last.v) // the same field again, as in p.n >= $a and p.n < $b
+	}
+	if p, ok := g.parts[id]; ok {
+		if v, ok := p.get(name); ok {
+			return found(v)
+		}
+		if p.fields() >= partLimit {
+			// Many fields of this entity: load it whole.
+			delete(g.parts, id)
+			e, ok, err := g.entity(id)
+			if err != nil || !ok {
+				return value.Null, false, err
 			}
 			f, ok := e.Field(name)
-			if !ok || f.Value == nil {
+			if !ok {
 				return value.Null, false, nil
 			}
-			return f.Value, true, nil
+			return found(f.Value)
 		}
-		return value.Null, false, nil // hidden
+		v, err := g.tx.FieldValue(id, p.kind, name)
+		if err != nil {
+			return nil, false, err
+		}
+		p.put(name, v)
+		g.parts[id] = p // parts holds values: store the update
+		return found(v)
+	}
+	if k, ok := g.seen[id]; ok {
+		// The second visit: keep the fields read from now on.
+		v, err := g.tx.FieldValue(id, k, name)
+		if err != nil {
+			return nil, false, err
+		}
+		g.keepPart(id, part{kind: k, name: name, v: v})
+		return found(v)
+	}
+	if rel, ok := g.rels[id]; ok {
+		v, ok := rel.Props.Get(value.MustText(name))
+		if !ok {
+			return value.Null, false, nil
+		}
+		return v, true, nil
 	}
 	kind, v, isEntity, err := g.tx.EntityField(id, name)
 	if err != nil {
@@ -114,21 +268,14 @@ func (g *graph) Field(id value.ID, name string) (value.Value, bool, error) {
 			g.hide(id)
 			return value.Null, false, nil
 		}
-		if g.seen == nil || len(g.seen) >= cacheLimit {
-			g.seen = map[value.ID]bool{}
-		}
-		g.seen[id] = true
-		g.last = lastField{id: id, name: name, v: v, ok: v != nil}
-		if v == nil {
-			g.last.v = value.Null
-			return value.Null, false, nil
-		}
-		return v, true, nil
+		g.markSeen(id, kind)
+		g.last = lastField{id: id, name: name, v: v}
+		return found(v)
 	}
 	if n, ok, err := g.tx.Exists(id); err != nil || !ok || n != model.NodeRelation {
 		return value.Null, false, err
 	}
-	rel, err := g.tx.Relation(id)
+	rel, err := g.relation(id)
 	if err != nil {
 		return nil, false, err
 	}
@@ -194,6 +341,20 @@ func (g *graph) FieldMeta(id value.ID, field, name string) (value.Value, bool, e
 }
 
 func (g *graph) Meta(id value.ID, name string) (value.Value, error) {
+	if name == "id" || name == "kind" {
+		// Known without loading the entity's fields.
+		if k, ok, err := g.kindOf(id); err != nil {
+			return nil, err
+		} else if ok {
+			if name == "id" {
+				return id, nil
+			}
+			if k == nil {
+				return value.Null, nil
+			}
+			return value.MustText(k.Name), nil
+		}
+	}
 	e, ok, err := g.entity(id)
 	if err != nil {
 		return nil, err
@@ -229,7 +390,7 @@ func (g *graph) Meta(id value.ID, name string) (value.Value, error) {
 	}
 	switch n {
 	case model.NodeRelation:
-		rel, err := g.tx.Relation(id)
+		rel, err := g.relation(id)
 		if err != nil {
 			return nil, err
 		}

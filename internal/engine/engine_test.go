@@ -425,6 +425,24 @@ func TestRelations(t *testing.T) {
 		if v, _ := in[0].Props.Get(txt("since")); !value.Equal(v, value.Int(2019)) {
 			t.Errorf("props: %s", in[0].Props)
 		}
+		// Edges gives the same relations, ends and types, without props.
+		for _, node := range []value.ID{ann, bob, note, nameField.ID} {
+			for _, dir := range []Direction{Out, In, Both} {
+				for _, typ := range []string{"", "knows", "spouse", "mentioned_in"} {
+					rels, err1 := tx.Relations(node, dir, typ)
+					edges, err2 := tx.Edges(node, dir, typ)
+					if err1 != nil || err2 != nil || len(rels) != len(edges) {
+						t.Fatalf("%s %v %q: relations %d (%v), edges %d (%v)", node, dir, typ, len(rels), err1, len(edges), err2)
+					}
+					for i, r := range rels {
+						e := edges[i]
+						if e.ID != r.ID || e.Type != r.Type || e.From != r.From || e.To != r.To || e.Props.Len() != 0 {
+							t.Errorf("%s %v %q: edge %+v, relation %+v", node, dir, typ, e, r)
+						}
+					}
+				}
+			}
+		}
 		return nil
 	})
 

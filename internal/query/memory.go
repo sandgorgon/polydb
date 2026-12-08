@@ -13,9 +13,10 @@ import (
 
 // Estimates, in bytes, of what values and rows take in memory.
 const (
-	rowBytes   = 48 // a row and its map
-	varBytes   = 40 // one variable's entry
-	scalarSize = 16
+	rowBytes      = 48  // a row and its map
+	relationBytes = 120 // a cached relation: IDs, map entry
+	varBytes      = 40  // one variable's entry
+	scalarSize    = 16
 )
 
 // boundCheckEvery is how many rows a source binds between checks.
@@ -27,7 +28,7 @@ func (x *executor) hold(n lang.Node, rows []prow) error {
 	if x.budget == nil || x.budget.Max <= 0 {
 		return nil
 	}
-	var size int64
+	size := x.graph.relBytes // relations the rows refer to (graph.rels)
 	for _, r := range rows {
 		size += rowSize(r.vars)
 		for _, g := range r.group {
