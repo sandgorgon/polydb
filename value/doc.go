@@ -136,9 +136,11 @@ func (f *DerivedFormat) Base() Format { return f.base }
 func (f *DerivedFormat) Shape() *Type { return f.shape }
 
 // Parse parses text with the base format and conforms the result to the
-// shape, so for example JSON objects become records. On a json base, a
-// number at a decimal position of the shape is read exactly as a decimal
-// (2.50 stays 2.50) instead of as a float.
+// shape, so for example JSON objects become records. On a json base,
+// values are read as the shape declares them where JSON has no such type
+// (settleJSON): a number at a decimal position exactly as a decimal (2.50
+// stays 2.50), a string at a time, date, duration or id position as that
+// type, and an array at a set position as a set.
 func (f *DerivedFormat) Parse(text string) (Value, error) {
 	var v Value
 	var err error
@@ -150,7 +152,7 @@ func (f *DerivedFormat) Parse(text string) (Value, error) {
 	}
 	if f.base.Name() == "json" {
 		if v, err = parseJSONMode(text, true); err == nil {
-			v, err = settleNumbers(v, f.shape)
+			v, err = settleJSON(v, f.shape)
 		}
 	} else {
 		v, err = f.base.Parse(text)
@@ -161,10 +163,14 @@ func (f *DerivedFormat) Parse(text string) (Value, error) {
 	return Conform(v, f.shape)
 }
 
-// settleNumbers turns the exact decimals of an exact JSON parse back into
-// floats, except where t expects a decimal. Rounding the exact value to
-// the nearest float gives the same float as parsing the text would.
-func settleNumbers(v Value, t *Type) (Value, error) {
+// settleJSON reads the values of an exact JSON parse as the shape type t
+// declares them. Numbers become floats, except where t expects a decimal;
+// rounding the exact value to the nearest float gives the same float as
+// parsing the text would. Strings become times, dates, durations or ids
+// where t expects one, written as a text literal of that type is
+// (ParseLiteral). Arrays become sets where t expects a set. Anything else
+// is left for Conform to check.
+func settleJSON(v Value, t *Type) (Value, error) {
 	var r *Type
 	if t != nil {
 		r = Required(t)
@@ -176,23 +182,39 @@ func settleNumbers(v Value, t *Type) (Value, error) {
 		}
 		f, _ := x.Rat().Float64()
 		return NewFloat(f), nil
+	case Text:
+		return settleText(x, literalTargets(r))
 	case List:
 		var et *Type
-		if r != nil && (r.Code == CodeList || r.Code == CodeArray || r.Code.IsQueue()) {
+		set := r != nil && r.Code == CodeSet
+		if r != nil && (set || r.Code == CodeList || r.Code == CodeArray || r.Code.IsQueue()) {
 			et = r.Elem
 		}
 		elems := x.Values()
 		for i, e := range elems {
 			var err error
-			if elems[i], err = settleNumbers(e, et); err != nil {
-				return nil, err
+			if elems[i], err = settleJSON(e, et); err != nil {
+				return nil, fmt.Errorf("element %d: %w", i, err)
 			}
+		}
+		if set {
+			return NewSet(elems...)
 		}
 		return NewList(elems...)
 	case Map:
 		keys := x.Keys()
+		var kts []*Type // what a map<date, …> or similar reads its keys as
+		if r != nil && r.Code == CodeMap {
+			kts = literalTargets(r.Key)
+		}
 		vals := make([]Value, len(keys))
 		for i, k := range keys {
+			if kt, ok := k.(Text); ok && kts != nil {
+				var err error
+				if keys[i], err = settleText(kt, kts); err != nil {
+					return nil, fmt.Errorf("map key %s: %w", k, err)
+				}
+			}
 			var ft *Type
 			if r != nil {
 				switch r.Code {
@@ -210,13 +232,67 @@ func settleNumbers(v Value, t *Type) (Value, error) {
 			}
 			v, _ := x.Get(k)
 			var err error
-			if vals[i], err = settleNumbers(orNull(v), ft); err != nil {
-				return nil, err
+			if vals[i], err = settleJSON(orNull(v), ft); err != nil {
+				if r != nil && r.Code == CodeRecord {
+					return nil, fmt.Errorf("record field %s: %w", k, err)
+				}
+				return nil, fmt.Errorf("map value for %s: %w", k, err)
 			}
 		}
 		return NewMap(keys, vals)
 	}
 	return v, nil
+}
+
+// literalTargets returns the types a JSON string at a position of type t
+// may be read as: t itself when it is a time, date, duration or id, or a
+// union's such alternatives, in order, when it offers no text. None means
+// the string stays text.
+func literalTargets(t *Type) []*Type {
+	if t == nil {
+		return nil
+	}
+	t = Required(t)
+	if literalCode(t.Code) {
+		return []*Type{t}
+	}
+	if t.Code != CodeUnion {
+		return nil
+	}
+	var ts []*Type
+	for _, a := range t.Alts {
+		a = Required(a)
+		switch {
+		case a.Code == CodeText || a.Code == CodeAny:
+			return nil
+		case literalCode(a.Code):
+			ts = append(ts, a)
+		}
+	}
+	return ts
+}
+
+// settleText reads a JSON string as the first of ts it is written as, or
+// leaves it text when ts is empty.
+func settleText(x Text, ts []*Type) (Value, error) {
+	var first error
+	for _, lt := range ts {
+		v, err := ParseLiteral(x.Go(), lt)
+		if err == nil {
+			return v, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	if first != nil {
+		return nil, first
+	}
+	return x, nil
+}
+
+func literalCode(c Code) bool {
+	return c == CodeTime || c == CodeDate || c == CodeDuration || c == CodeID
 }
 
 // wantsDecimal reports whether a value of type t should keep a JSON
@@ -538,4 +614,55 @@ func parseDelimited(s string, sep rune) (Value, error) {
 		rows = append(rows, row)
 	}
 	return NewList(rows...)
+}
+
+// JSONUnreadable lists the places in a shape that no JSON value can fill,
+// such as a bytes field: JSON has no form for them, so a json-based format
+// with a required one accepts no document. Each is described by its path
+// and type, for example "photo: bytes".
+func JSONUnreadable(shape *Type) []string {
+	var out []string
+	var walk func(t *Type, path string)
+	at := func(path, what string) string {
+		if path == "" {
+			return what
+		}
+		return path + ": " + what
+	}
+	walk = func(t *Type, path string) {
+		t = Required(t)
+		switch t.Code {
+		case CodeBytes, CodeRef, CodeImage, CodeDoc, CodePair, CodePriority, CodeBlobRef:
+			out = append(out, at(path, t.String()))
+		case CodeList, CodeArray, CodeSet, CodeFifo, CodeLifo, CodeRing:
+			walk(t.Elem, path+"[]")
+		case CodeMap:
+			switch k := Required(t.Key); {
+			case k.Code == CodeText, k.Code == CodeAny, literalTargets(k) != nil:
+			default:
+				out = append(out, at(path, t.String()+" (JSON object keys are text)"))
+			}
+			walk(t.Elem, path+"[]")
+		case CodeRecord:
+			for _, f := range t.Fields {
+				p := f.Name
+				if path != "" {
+					p = path + "." + f.Name
+				}
+				walk(f.Type, p)
+			}
+		case CodeUnion:
+			for _, a := range t.Alts {
+				n := len(out)
+				walk(a, path)
+				if len(out) == n {
+					return // some alternative is readable
+				}
+				out = out[:n]
+			}
+			out = append(out, at(path, t.String()))
+		}
+	}
+	walk(shape, "")
+	return out
 }

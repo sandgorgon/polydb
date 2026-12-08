@@ -194,7 +194,13 @@ A format is a named entry in a database's catalog. There are two kinds:
 | xml | element → `record{ name: text, attrs: map<text,text>, children: list<any> }`, text node → `text` |
 | csv / tsv | `list<list<text>>`; table formats read rows as maps or records (§6.3) |
 
-A **derived format based on json** reads numbers exactly where its shape expects a decimal: `"total": 2.50` in a `decimal(12,2)` field is `2.50`, not the float 2.5 (decided 2026-11-22). Elsewhere, numbers follow the json rules above.
+A **derived format based on json** reads values as its shape declares them where JSON has no such type:
+
+- **Numbers** are read exactly where the shape expects a decimal: `"total": 2.50` in a `decimal(12,2)` field is `2.50`, not the float 2.5 (decided 2026-11-22). Elsewhere, numbers follow the json rules above.
+- **Strings** where the shape expects a `time`, `date`, `duration` or `id` are read as that type, written as a text literal of the type is written to a field (§10.1): `"2026-12-08"` in a `date` field is a date, `"2026-12-08T10:00:00Z"` a time, `"1h30m"` a duration (decided 2026-12-08). A string in another form is an error, naming the field. Where a union offers several of these types and not `text`, the first the string parses as is used; where it offers `text` or `any`, strings stay text. Object keys of a `map<date, …>` (or time, duration, id) are read the same way.
+- **Arrays** where the shape expects a `set` are read as sets: repeats are dropped and elements sorted.
+
+The stored text is unchanged; only the parsed value is typed, so `f.src->retrieved` is a `date` that compares with `d"…"`. Types with no JSON form (`bytes`, `ref`, `image`, `doc`, `pair`, `queue.priority`, maps with other keys than text, dates, times, durations or ids) can still be declared, but documents can only leave them out; `define format` warns about each.
 
 ### 6.3 Table formats
 

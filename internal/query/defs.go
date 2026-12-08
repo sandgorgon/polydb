@@ -12,6 +12,7 @@ import (
 
 func (x *executor) definition(s lang.Stmt) (*Result, error) {
 	var err error
+	var warns []*lang.Error
 	switch s := s.(type) {
 	case *lang.DefineKind:
 		var k model.Kind
@@ -33,6 +34,12 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 		f := model.Format{Name: s.Name, Base: s.Base, Doc: str(s.Doc), Header: s.Header}
 		if f.Fields, err = x.fieldDefs(s.Fields); err == nil {
 			_, err = x.tx.DefineFormat(f)
+			if err == nil && f.Base == "json" {
+				for _, w := range value.JSONUnreadable(f.Shape()) {
+					warns = append(warns, &lang.Error{Pos: s.Position(), Code: "warning",
+						Msg: "format " + f.Name + ": JSON has no form for " + w + ", so documents can only leave it out"})
+				}
+			}
 		}
 	case *lang.DefineIndex:
 		ks := make([]model.IndexKey, len(s.Keys))
@@ -61,7 +68,7 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 		return nil, fail(s, err)
 	}
 	x.graph.reset()
-	res := &Result{}
+	res := &Result{Warnings: warns}
 	if a, ok := s.(*lang.AlterKind); ok && x.tx.AlterStarted() {
 		res.Warnings = append(res.Warnings, &lang.Error{Pos: a.Position(), Code: "background",
 			Msg: "kind " + a.Name + " is large, so it is being altered in the background: writes to it wait until that finishes (show alters)"})

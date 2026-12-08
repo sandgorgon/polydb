@@ -363,6 +363,62 @@ func TestDerivedFormat(t *testing.T) {
 	}
 }
 
+// JSON strings at time, date, duration and id positions are read as those
+// types, written as their text literals are; arrays at set positions are
+// read as sets. Elsewhere strings stay text.
+func TestDerivedFormatDeclaredTypes(t *testing.T) {
+	src := must(NewDerivedFormat("source", jsonFormat(), MustParseType(
+		"record{retrieved: date, at: time?, took: duration, id: id, tags: set<text>, "+
+			"seen: list<date>, by_day: map<date, int>, stamp: union<date | time>, "+
+			"note: union<date | text>, raw: any, label: text}")))
+	v, err := src.Parse(`{"retrieved": "2026-12-08", "at": "2026-12-08T10:00:00Z", "took": "1h30m",
+		"id": "01JEXAMP1E0000000000000000", "tags": ["b", "a", "b"], "seen": ["2026-01-02"],
+		"by_day": {"2026-12-08": 3}, "stamp": "2026-12-08T10:00:00+02:00",
+		"note": "2026-12-08", "raw": "2026-12-08", "label": "2026-12-08"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{retrieved: d"2026-12-08", at: t"2026-12-08T10:00:00Z", took: 1h30m0s, id: #01JEXAMP1E0000000000000000, ` +
+		`tags: {"a", "b"}, seen: [d"2026-01-02"], by_day: {d"2026-12-08": 3}, stamp: t"2026-12-08T08:00:00Z", ` +
+		`note: "2026-12-08", raw: "2026-12-08", label: "2026-12-08"}`
+	if v.String() != want {
+		t.Errorf("got  %s\nwant %s", v, want)
+	}
+	short := must(NewDerivedFormat("short", jsonFormat(),
+		MustParseType("record{d: date, l: list<date>, m: map<date, int>, s: set<int>}")))
+	for doc, msg := range map[string]string{
+		`{"d": "12/08/2026", "l": [], "m": {}, "s": []}`:       `record field "d": invalid date "12/08/2026"`,
+		`{"d": "2026-12-08", "l": ["x"], "m": {}, "s": []}`:    `record field "l": element 0: invalid date "x"`,
+		`{"d": "2026-12-08", "l": [], "m": {"x": 1}, "s": []}`: `record field "m": map key "x": invalid date "x"`,
+		`{"d": "2026-12-08", "l": [], "m": {}, "s": [1, "a"]}`: `record field "s": text value is not a int`,
+		`{"d": "2026-12-08 ", "l": [], "m": {}, "s": []}`:      `invalid date`,
+		`{"d": 20261208, "l": [], "m": {}, "s": []}`:           `int value is not a date`,
+	} {
+		if _, err := short.Parse(doc); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: got %v, want an error with %q", doc, err, msg)
+		}
+	}
+	v, err = short.Parse(`{"d": "2026-12-08", "l": [], "m": {}, "s": [2, 1, 2]}`)
+	if err != nil || v.String() != `{d: d"2026-12-08", l: [], m: {}, s: {1, 2}}` {
+		t.Errorf("set: %v, %v", v, err)
+	}
+}
+
+func TestJSONUnreadable(t *testing.T) {
+	for typ, want := range map[string]string{
+		"record{a: text, b: date, c: set<id>, d: map<date, int>, e: union<bytes | text>}": "",
+		"record{photo: bytes?}":                              "photo: bytes",
+		"record{owner: ref, a: list<record{p: image}>}":      "owner: ref; a[].p: image",
+		"record{m: map<int, text>}":                          "m: map<int, text> (JSON object keys are text)",
+		"record{u: union<bytes | ref>}":                      "u: union<bytes | ref>",
+		"record{q: queue.priority<int>, p: pair<int, text>}": "q: queue.priority<int>; p: pair<int, text>",
+	} {
+		if got := strings.Join(JSONUnreadable(MustParseType(typ)), "; "); got != want {
+			t.Errorf("%s: got %q, want %q", typ, got, want)
+		}
+	}
+}
+
 func TestConform(t *testing.T) {
 	ok := []struct {
 		v    Value
