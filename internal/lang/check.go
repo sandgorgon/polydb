@@ -249,6 +249,8 @@ func (c *checker) stmt(s Stmt, sc *scope) error {
 		sc := newScope()
 		sc.noRows = "an import source"
 		return c.write(s.Source, value.TypeAny, sc)
+	case *Compact:
+		return nil
 	case *Backup:
 		return c.constText(s.Path, "a backup path")
 	case *Restore:

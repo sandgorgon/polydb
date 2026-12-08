@@ -393,6 +393,8 @@ func (r *Request) exec(ctx context.Context, st lang.Stmt, params map[string]valu
 	switch st := st.(type) {
 	case *lang.Backup:
 		return r.backup(ctx, st, params)
+	case *lang.Compact:
+		return r.compact(ctx, st)
 	case *lang.Export:
 		return r.export(ctx, st, params)
 	case *lang.Import:

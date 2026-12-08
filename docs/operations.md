@@ -188,6 +188,24 @@ Things to know:
 - Schedule backups with `polydb run` from cron or a systemd timer:
   `echo 'backup database shop to "daily/'$(date +%F)'";' | polydb run -`
 
+## Erasing a person's data
+
+Kinds with history keep old versions, even of deleted entities, until
+their retention ends. When someone asks to be erased, remove their
+history at once, then remove it from the storage files:
+
+```rhizome norun
+find Person p | where p.email = $email | delete p purge history;
+purge history of $id;          // someone deleted earlier
+compact database shop;         // once for a batch of purges, e.g. daily
+```
+
+Purging and compacting need admin on the database, and the server logs
+each purge (who, which database, the entity's ID; never values).
+Compacting rewrites the whole database's files, so run it at a quiet
+time on a large one. Backups and exports made before keep the data:
+age them out on your usual schedule.
+
 ## Export and import
 
 An export is a portable copy of a database in a file, as readable JSON

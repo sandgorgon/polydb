@@ -76,6 +76,7 @@ var corpus = []string{
 	`delete @alice`,
 	`delete @alice purge history`,
 	`purge history of $who`,
+	`compact database sales`,
 	`find Person p | where p.email = $e | delete p purge history`,
 	`find Person p | where p.email = $e | purge history of p`,
 	`relate @alice ~knows{since: 2019}~> @bob`,

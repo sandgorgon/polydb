@@ -50,6 +50,7 @@ func (*Describe) stmt()       {}
 func (*ShowStmt) stmt()       {}
 func (*Analyze) stmt()        {}
 func (*Backup) stmt()         {}
+func (*Compact) stmt()        {}
 func (*Export) stmt()         {}
 func (*Rebuild) stmt()        {}
 func (*Import) stmt()         {}
@@ -403,6 +404,13 @@ type ShowStmt struct {
 
 // Backup is "backup database d to 'path'": write a consistent copy of a
 // database to a directory under the server's backup directory.
+// Compact is "compact database d": remove deleted data from its storage
+// files now.
+type Compact struct {
+	At
+	Name string
+}
+
 type Backup struct {
 	At
 	Name string

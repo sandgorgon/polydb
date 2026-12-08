@@ -112,7 +112,7 @@ Reserved now for future features (inference rules, kind reuse and others), so th
 
 | Group | Statements |
 |---|---|
-| Databases and session | `create database`, `alter database`, `drop database`, `use`, `set`, `show databases`, `describe database`, `backup database`, `restore database`, `export`, `import` |
+| Databases and session | `create database`, `alter database`, `drop database`, `use`, `set`, `show databases`, `describe database`, `backup database`, `restore database`, `compact database`, `export`, `import` |
 | Definitions | `define kind / relation / format / index`, `alter …`, `drop …` |
 | Data | `create`, `update`, `delete`, `relate`, `unrelate`, `push`, `pop` |
 | Queries | pipelines starting with `find` |
@@ -143,6 +143,7 @@ show limits;                     // this session's settings and the server's lim
 
 backup database sales to "nightly/mon";      // while it runs; needs admin on sales
 restore database sales_copy from "nightly/mon";  // creates sales_copy; needs admin
+compact database sales;          // removes deleted data from its files now (§10); needs admin on sales
 
 export database sales to "sales.jsonl";          // or without "to": returned as a bytes value
 export database sales as native;
@@ -679,7 +680,7 @@ find Person p as of t"2026-01-01T00:00:00Z" | show p.name, p.salary;
   The sweep never changes what `history` or an `as of` read within the retention returns. After each sweep, the blob store's collector frees the large values that only the removed versions referenced (types.md §13.1).
 - **Purging one entity's history** (decided 2026-12-08). Retention suits keeping history; an erasure request needs a person's past gone now. `delete @p purge history;` deletes the entity and everything its history holds, and `purge history of x;` does the same for an entity deleted earlier, or for a current one. Both work as pipeline steps (`find Person p | where p.email = $e | delete p purge history`) and need admin on the database, whatever kinds the user may read. They remove the entity's stored versions and its life record in the statement's transaction, so no `history` or `as of` read finds it afterwards; for a current entity, history starts again with its current values, and reads as of an earlier time don't find it. A purge reports one entity affected, or none when there was no history to remove. The server logs each purge that commits: the user, database, entity ID and number of versions, never values.
 
-  A purge doesn't reach copies outside the database's current data: backups and exports made before it, and the storage files, from which the removed versions disappear as compaction rewrites them. The large values only those versions held are freed by the collector, which runs after each sweep.
+  A purge doesn't reach backups and exports made before it. In the storage files, the removed versions stay until background compaction rewrites them, which for data that is rarely written can take long. **`compact database d;`** removes them now: it rewrites every blob segment that holds large values nothing references any more, and compacts every level of the key-value store, then returns the large values and segment files it removed and the storage size before and after. It reads and writes the whole database, so on a large one it takes a while (reads and writes go on meanwhile); run it once after a batch of purges, for example daily. Versions that a transaction open meanwhile can still read stay until the next compaction. It needs admin on the database and isn't allowed inside a transaction.
 
 ---
 
@@ -822,6 +823,7 @@ statement      = db_stmt | session_stmt | define_stmt | alter_stmt | drop_stmt
 (* ----- Databases and session ----- *)
 db_stmt        = "create" "database" ident
                | "drop" "database" ident
+               | "compact" "database" ident
                | "use" ident ;
 session_stmt   = "set" ident "=" expr ;
 
@@ -1103,7 +1105,7 @@ None.
 13. Permissions (Phase 3, 2026-11-22):
    - **Entities of kinds you can't read are invisible:** scans and patterns skip them, reads through refs give null, and `degree` doesn't count relations to them. `find Kind x` without read on that kind, or naming such an entity by handle or ID, is a `permission` error.
    - Kindless entities are covered by database-level and server-level grants only.
-   - `use` needs some permission on the database, and `show databases` lists only those. `create database`, `drop database` and `restore database` need admin on the server; `backup database` needs admin on that database.
+   - `use` needs some permission on the database, and `show databases` lists only those. `create database`, `drop database` and `restore database` need admin on the server; `backup database` and `compact database` need admin on that database.
    - `relate` and `unrelate` need `relate` on the source's kind and `read` on the target's. Writing to an entity needs `write` on its kind, and `define` at kind level covers `alter kind`, `drop kind` and indexes on that kind.
    - Users, roles, grants and keys change at once, outside transactions: running one of those statements inside a transaction is an error. Admins of a database can grant permissions on it; roles and server grants need a server admin.
    - Grants on a kind follow it when it is renamed. `show grants for x` lists x's grants and those of its roles; users who aren't admins see only their own.
@@ -1111,7 +1113,7 @@ None.
 12. Sessions (Phase 2, 2026-11-22):
    - **Any error inside a transaction aborts it.** Later statements fail with `txn_aborted` until `rollback`, and `commit` rolls back and reports `txn_aborted` too (protocol.md §6.3). This stops the rest of a script from running as if the failed statement had worked.
    - Handles bound inside a transaction that rolls back are removed. `use` of another database clears the session's handles, since they name entities of one database.
-   - `create database`, `drop database`, `backup database`, `restore database`, `export`, `import` and `use` aren't allowed inside a transaction.
+   - `create database`, `drop database`, `backup database`, `restore database`, `compact database`, `export`, `import` and `use` aren't allowed inside a transaction.
    - `now()` and `today()` are the transaction's start time, so every statement in a transaction sees the same time.
    - `set timeout` stops a statement that runs longer, with a `limit` error; cancelling from the client does the same. `max_rows` is 0 (no limit) by default; `max_depth` (default 10) caps open-ended multi-hop patterns. `max_memory` caps the bytes a statement may hold (see Limits below).
    - `explain` on a data statement runs it in a scratch transaction that is rolled back and reports what would change or what blocks it; the scratch transaction sees committed data only. `explain analyze` on one runs it and reports the rows it changed and the time.

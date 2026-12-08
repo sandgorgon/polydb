@@ -511,6 +511,9 @@ func (f *formatter) stmt(s Stmt) {
 		if s.Replace {
 			f.w(" replace")
 		}
+	case *Compact:
+		f.w("compact database ")
+		f.name(s.Name)
 	case *Backup:
 		f.w("backup database ")
 		f.name(s.Name)

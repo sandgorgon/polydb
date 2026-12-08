@@ -13,8 +13,13 @@ of release may change is in [compatibility](docs/compatibility.md).
   deleted earlier, or of a current one (whose history then starts again
   from its current values). Both work as pipeline steps, need admin on
   the database, and are logged by the server (user, database, entity ID,
-  versions removed; never values). Backups made before, and the storage
-  files until compaction rewrites them, still hold the removed versions.
+  versions removed; never values). Backups made before still hold the
+  removed versions.
+- **`compact database d`** removes deleted data from the database's
+  storage files now, which background compaction may otherwise take long
+  to reach: run it after a batch of purges. It rewrites every blob
+  segment holding unreferenced large values and compacts the key-value
+  store, and needs admin on the database.
 - **`default` on relation properties**, as on kind fields: used when
   `relate` doesn't give the property, and given to existing relations
   when `alter relation … add` adds a property with one. The spec already

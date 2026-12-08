@@ -203,6 +203,14 @@ find Person p as of t"2026-02-15T00:00:00Z" | where p::id = @alice | show count(
 create Patient @p4 { name: "P4" };
 find Patient p | where p.name = "P4" | purge history of p;
 // affected: 1
+
+// Compacting removes what purges deleted from the storage files now; not
+// inside a transaction.
+compact database test;
+begin;
+compact database test;
+// error constraint: isn't allowed inside a transaction
+rollback;
 purge history of @acme;
 // error not_found
 
@@ -215,6 +223,8 @@ find Patient p | where p.name = "P3" | purge history of p;
 // error permission: needs admin permission on the database
 find Patient p | where p.name = "P3" | delete p purge history;
 // error permission: needs admin permission on the database
+compact database test;
+// error permission: compact database needs admin permission on database test
 find Account a as of t"2026-02-15T00:00:00Z" | show count();
 // => 2
 find Person p as of t"2026-02-15T00:00:00Z" | show p.salary;

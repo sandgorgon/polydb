@@ -581,6 +581,15 @@ type BlobResult struct {
 // CollectBlobs removes what no stored value references any more (see
 // the top of this file) and reports what it removed.
 func (db *DB) CollectBlobs(ctx context.Context) (BlobResult, error) {
+	return db.collectBlobs(ctx, false)
+}
+
+// collectBlobs is CollectBlobs. With full set it rewrites every sealed
+// segment that holds any garbage, not only those mostly garbage, so that
+// what nothing references any more leaves the disk (compact database).
+func (db *DB) collectBlobs(ctx context.Context, full bool) (BlobResult, error) {
+	db.collect.Lock()
+	defer db.collect.Unlock()
 	var res BlobResult
 	if err := db.collectDirty(ctx, &res); err != nil {
 		return res, err
@@ -591,7 +600,7 @@ func (db *DB) CollectBlobs(ctx context.Context) (BlobResult, error) {
 	if err := db.collectChunks(ctx, &res); err != nil {
 		return res, err
 	}
-	if err := db.rewriteSegments(ctx, &res); err != nil {
+	if err := db.rewriteSegments(ctx, &res, full); err != nil {
 		return res, err
 	}
 	db.releaseDropped()
@@ -827,8 +836,9 @@ func (tx *Tx) liveChunks(ctx context.Context) (map[[32]byte]bool, error) {
 }
 
 // rewriteSegments moves the live chunks out of sealed segments that are
-// mostly garbage, and retires those segments.
-func (db *DB) rewriteSegments(ctx context.Context, res *BlobResult) error {
+// mostly garbage, or with full set that hold any, and retires those
+// segments.
+func (db *DB) rewriteSegments(ctx context.Context, res *BlobResult, full bool) error {
 	sealed := db.blobs.Sealed()
 	if len(sealed) == 0 {
 		return nil
@@ -837,8 +847,9 @@ func (db *DB) rewriteSegments(ctx context.Context, res *BlobResult) error {
 	for _, s := range sealed {
 		size[s.Num] = s.Size
 	}
-	// How much of each sealed segment is live.
-	live := map[uint32]int64{}
+	// How much of each sealed segment is live: chunk bytes, and with their
+	// entries and the segment header (used).
+	live, used := map[uint32]int64{}, map[uint32]int64{}
 	err := db.View(func(tx *Tx) error {
 		return tx.scan(keys.Prefix(keys.PrefixChunk), false, func(_, v []byte) error {
 			l, err := keys.DecodeChunk(v)
@@ -847,6 +858,7 @@ func (db *DB) rewriteSegments(ctx context.Context, res *BlobResult) error {
 			}
 			if _, ok := size[l.Seg]; ok {
 				live[l.Seg] += int64(l.Len)
+				used[l.Seg] += blob.EntrySize(int64(l.Len))
 			}
 			return nil
 		})
@@ -859,7 +871,11 @@ func (db *DB) rewriteSegments(ctx context.Context, res *BlobResult) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if float64(live[s.Num]) >= rewriteLive*float64(s.Size) || !db.settled(s.Num, oldest) {
+		keep := float64(live[s.Num]) >= rewriteLive*float64(s.Size)
+		if full {
+			keep = blob.HeaderSize+used[s.Num] >= s.Size
+		}
+		if keep || !db.settled(s.Num, oldest) {
 			continue
 		}
 		var moved int
