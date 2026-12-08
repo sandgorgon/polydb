@@ -144,12 +144,14 @@ type IndexKey struct {
 // AlterKind is one "alter kind" action. Exactly one action field is set.
 type AlterKind struct {
 	At
-	Name      string
-	AddField  *FieldDef
-	DropField string
-	Alter     *FieldDef
-	RenameTo  string
-	SetClosed *bool // true: closed, false: extensible
+	Name        string
+	AddField    *FieldDef
+	DropField   string
+	Alter       *FieldDef
+	RenameTo    string
+	SetClosed   *bool       // true: closed, false: extensible
+	SetHistory  *HistoryOpt // set history [keep d]: kind-level history on, or a new keep
+	DropHistory bool        // drop history: kind-level history off
 }
 
 // AlterRelation is one "alter relation" action.

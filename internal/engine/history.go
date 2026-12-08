@@ -152,8 +152,13 @@ func (tx *Tx) life(id value.ID) (*keys.LifeRecord, error) {
 }
 
 // historyBaseline records the current value of every entity's field when
-// alter turns its history on, so that the history starts complete.
+// alter turns its history on, so that the history starts complete. When
+// the kind's own history turns on, that covers the fields entities added
+// themselves too, and the entities are listed with the kind's history
+// (keys.HistKind), as those created since are, so that a read as of a
+// later time finds them after they are deleted.
 func (tx *Tx) historyBaseline(old, nk *model.Kind) error {
+	kindOn := nk.History.On && !old.History.On
 	var on []string
 	for _, fd := range nk.Fields {
 		before := model.History{}
@@ -164,7 +169,7 @@ func (tx *Tx) historyBaseline(old, nk *model.Kind) error {
 			on = append(on, fd.Name)
 		}
 	}
-	if len(on) == 0 {
+	if len(on) == 0 && !kindOn {
 		return nil
 	}
 	now := tx.timeNow()
@@ -172,6 +177,27 @@ func (tx *Tx) historyBaseline(old, nk *model.Kind) error {
 		_, id, err := keys.ParseMember(k)
 		if err != nil {
 			return wrap(CodeInternal, err)
+		}
+		if kindOn {
+			tx.t.Set(keys.HistKind(nk.ID, id), nil)
+			err := tx.scan(keys.Fields(id), false, func(k, b []byte) error {
+				_, name, err := keys.ParseField(k)
+				if err != nil {
+					return wrap(CodeInternal, err)
+				}
+				f, err := keys.DecodeField(id, name, b, tx.Catalog())
+				if err != nil {
+					return wrap(CodeInternal, err)
+				}
+				if f.Declared || historyOf(old, f.Def).On {
+					return nil // declared fields are recorded below; this one already keeps history
+				}
+				tx.t.Set(keys.History(id, name, now), keys.EncodeVersion(f.Value))
+				return nil
+			})
+			if err != nil {
+				return err
+			}
 		}
 		for _, name := range on {
 			var v value.Value

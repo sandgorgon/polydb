@@ -262,6 +262,11 @@ func (f *formatter) stmt(s Stmt) {
 			} else {
 				f.w(" set extensible")
 			}
+		case s.SetHistory != nil:
+			f.w(" set")
+			f.history(s.SetHistory)
+		case s.DropHistory:
+			f.w(" drop history")
 		}
 	case *AlterRelation:
 		f.w("alter relation ")
