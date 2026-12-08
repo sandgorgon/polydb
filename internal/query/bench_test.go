@@ -100,6 +100,8 @@ define index o_owner on O(owner);
 		{"search_limit", `find P p | where search(p.bio, "alpha") | limit 50 | show p.email`, false, true},
 		{"scan_limit", `find P p | where p.email ends with "7" | limit 50 | show p.email`, false, true},
 		{"follow_limit", `find P p | where p.city = "c3" | follow p ~knows~> P f | limit 20 | show f.email`, false, true},
+		{"search_rank", `find P p | where search(p.bio, "alpha") | sort score(p.bio, "alpha") desc | limit 50 | show p.email`, false, true},
+		{"search_rank_rare", `find P p | where search(p.bio, "w77 alpha") | sort score(p.bio, "w77 alpha") desc | limit 10 | show p.email`, false, true},
 	} {
 		st, err := lang.ParseStatement(c.q)
 		if err != nil {
@@ -112,7 +114,7 @@ define index o_owner on O(owner);
 			b.Run(c.name+v, func(b *testing.B) {
 				for b.Loop() {
 					tx := s.db.Begin(engine.TxOptions{User: "bench"})
-					_, err := Exec(&Context{Tx: tx, NoPlanner: v == "/plain", NoStream: v == "/full"}, st)
+					_, err := Exec(&Context{Tx: tx, NoPlanner: v == "/plain", NoStream: v == "/full", NoRank: v == "/full"}, st)
 					tx.Rollback()
 					if err != nil {
 						b.Fatal(err)

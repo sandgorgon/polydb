@@ -53,3 +53,55 @@ find Note n | where search(n.body, "tea OR") | show n.title;
 // error syntax: OR needs a word on each side
 find Note n | where search(n.body, 3) | show n.title;
 // error type
+
+// Ranking: score(field, query) is BM25 over the field's text index.
+// Four texts of 11 words, so the average length is 2.75; apple is in two,
+// so its idf is ln(1 + 2.5/2.5) = ln 2.
+define kind Doc { name: text, body: text? };
+define text index doc_body on Doc(body);
+create Doc { name: "d1", body: "apple apple banana" };
+create Doc { name: "d2", body: "apple cherry" };
+create Doc { name: "d3", body: "banana banana banana cherry date" };
+create Doc { name: "d4", body: "date" };
+create Doc { name: "d5" };    // no text: not counted, and its score is null
+find Doc d | where search(d.body, "apple") | sort score(d.body, "apple") desc | show d.name, round(score(d.body, "apple"), 4);
+// => "d1" | 0.9293
+// => "d2" | 0.7802
+
+// Each item adds its part, so with OR a text holding both words ranks
+// first, and a word repeated in a long text counts less than in a short
+// one.
+find Doc d | where search(d.body, "banana OR cherry") | sort score(d.body, "banana OR cherry") desc | show d.name, round(score(d.body, "banana OR cherry"), 4);
+// => "d3" | 1.4461
+// => "d2" | 0.7802
+// => "d1" | 0.6683
+
+// The best one only: the index ranks the matches and the query reads one.
+find Doc d | where search(d.body, "banana OR cherry") | sort score(d.body, "banana OR cherry") desc | limit 1 | show d.name;
+// => "d3"
+explain find Doc d | where search(d.body, "banana OR cherry") | sort score(d.body, "banana OR cherry") desc | limit 1 | show d.name;
+// => "find" | "d: text index doc_body for search(d.body, \"banana OR cherry\")" | 3
+// => "top" | "rank the matches by score from doc_body, keeping the best 1" | 1
+// => "where" | "where search(d.body, \"banana OR cherry\") (checked at the source)" | null
+// => "sort" | "sort score(d.body, \"banana OR cherry\") desc" | null
+// => "limit" | "limit 1" | null
+// => "show" | "show d.name" | null
+
+// A phrase is rarer than its words, so it weighs more: idf ln(1 + 3.5/1.5).
+find Doc d | where search(d.body, "\"apple banana\"") | show d.name, round(score(d.body, "\"apple banana\""), 4);
+// => "d1" | 1.1608
+
+// score() doesn't filter: texts without the words score 0, and exclusions
+// add nothing. Use search() to keep only matches.
+find Doc d | sort d.name | show d.name, round(score(d.body, "apple -cherry"), 4);
+// => "d1" | 0.9293
+// => "d2" | 0.7802
+// => "d3" | 0.0
+// => "d4" | 0.0
+// => "d5" | null
+
+// It needs a full-text index on the field.
+find Note n | show score(n.title, "cafe");
+// error unsupported: score needs a full-text index on Note.title
+find Doc d | show score("apple pie", "apple");
+// error type: score needs a field of an entity with a full-text index

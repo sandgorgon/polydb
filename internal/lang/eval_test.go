@@ -1,11 +1,13 @@
 package lang
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sandgorgon/polydb/internal/catalog"
+	"github.com/sandgorgon/polydb/internal/fulltext"
 	"github.com/sandgorgon/polydb/value"
 )
 
@@ -19,6 +21,10 @@ type fakeGraph struct {
 func (g *fakeGraph) Field(id value.ID, name string) (value.Value, bool, error) {
 	v, ok := g.fields[id][name]
 	return v, ok, nil
+}
+
+func (g *fakeGraph) TextScorer(value.ID, string, string, *fulltext.Query) (*fulltext.Scorer, error) {
+	return nil, errors.New("no text indexes here")
 }
 
 func (g *fakeGraph) DatabaseMeta(name string) (value.Value, error) {

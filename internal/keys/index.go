@@ -92,6 +92,34 @@ func TextPrefix(ix value.ID, prefix string) []byte {
 	return append(key(PrefixIndex, ix), prefix...)
 }
 
+// A ranked index (model.Index.Scored) also holds, per entity and field
+// with text, the text's length in words, as an entry for the empty word:
+//
+//	0x30 index 0x00 entity field              length (uvarint)
+//
+// No word is empty, so these sort before every word's entries and
+// never fall in a word's or a prefix's range.
+
+// TextLength returns the key of an entity's length entry.
+func TextLength(ix value.ID, entity value.ID, field int) []byte {
+	return TextEntry(ix, "", entity, field)
+}
+
+// TextLengths returns the prefix of an index's length entries.
+func TextLengths(ix value.ID) []byte { return TextWord(ix, "") }
+
+// EncodeLength encodes a text's length in words.
+func EncodeLength(n int) []byte { return binary.AppendUvarint(nil, uint64(n)) }
+
+// DecodeLength decodes a length entry.
+func DecodeLength(b []byte) (int, error) {
+	n, k := binary.Uvarint(b)
+	if k <= 0 || k != len(b) {
+		return 0, fmt.Errorf("keys: bad text length %x", b)
+	}
+	return int(n), nil
+}
+
 // ParseTextEntry splits a text entry's key.
 func ParseTextEntry(k []byte) (word string, entity value.ID, field int, err error) {
 	n := len(k)

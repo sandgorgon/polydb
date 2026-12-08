@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/sandgorgon/polydb/internal/fulltext"
 	"github.com/sandgorgon/polydb/value"
 )
 
@@ -33,6 +34,8 @@ func (ev *Evaluator) call(e *Call, f *Frame) (value.Value, error) {
 			return nil, err
 		}
 		return value.MustText(typeName(v)), nil
+	case "score":
+		return ev.score(e, f)
 	case "len":
 		// The length of a large value needs no loading: bytes have it,
 		// and text counts its characters a piece at a time.
@@ -991,4 +994,53 @@ func ratDecimal(r *big.Rat) (value.Decimal, error) {
 		return value.Decimal{}, err
 	}
 	return num.Quo(den)
+}
+
+// score evaluates score(v.field, query): how well the entity's text
+// matches the query, by BM25 over the field's full-text index
+// (fulltext.Scorer). Null when the text or query is null.
+func (ev *Evaluator) score(e *Call, f *Frame) (value.Value, error) {
+	fe := e.Args[0].(*FieldExpr) // the checker makes sure
+	owner, err := ev.Eval(fe.X, f)
+	if err != nil {
+		return nil, err
+	}
+	text, err := ev.Eval(fe, f)
+	if err != nil {
+		return nil, err
+	}
+	qv, err := ev.Eval(e.Args[1], f)
+	if err != nil {
+		return nil, err
+	}
+	if value.IsNull(owner) || value.IsNull(text) || value.IsNull(qv) {
+		return value.Null, nil
+	}
+	ref, ok := owner.(value.Ref)
+	if !ok {
+		return nil, argErr(e, 0, "a field of an entity", owner)
+	}
+	t, ok := text.(value.Text)
+	if !ok {
+		return nil, argErr(e, 0, "text", text)
+	}
+	qt, ok := qv.(value.Text)
+	if !ok {
+		return nil, argErr(e, 1, "text", qv)
+	}
+	q, err := ev.searchQuery(qt.Go())
+	if err != nil {
+		return nil, runErr(e.Args[1], "syntax", "%v", err)
+	}
+	sc, err := ev.Graph.TextScorer(ref.Target, fe.Name, qt.Go(), q)
+	if err != nil {
+		if _, ok := err.(*Error); !ok {
+			err = runErr(e, "unsupported", "%v", err)
+		}
+		return nil, err
+	}
+	if sc == nil { // an entity the user can't read
+		return value.Null, nil
+	}
+	return value.NewFloat(sc.Score(fulltext.NewDoc(t.Go()))), nil
 }

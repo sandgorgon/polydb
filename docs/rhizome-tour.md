@@ -458,6 +458,18 @@ kinds:
 define text index person_bio on Person(bio);
 ```
 
+With the index, `score` ranks the matches by relevance, best first. A
+rare word counts more than a common one, and a word in a short text more
+than in a long one:
+
+```rhizome
+find Person p | where search(p.bio, "lead*") | sort score(p.bio, "lead*") desc | limit 20
+  | show p.name, score(p.bio, "lead*");
+```
+
+With `limit` right after the sort, the index ranks the matches and the
+query reads only the best ones.
+
 ([Reference: full-text search](../spec/rhizome.md#87-full-text-search))
 
 ## Queues

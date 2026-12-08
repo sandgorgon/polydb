@@ -48,6 +48,7 @@ type plan struct {
 	levels   []*level // the variables, in the order they're bound
 	permuted bool     // the levels aren't in the source's order
 	top      *topN    // read in index order and stop early
+	rank     *rankN   // rank a text index's matches and stop early
 }
 
 // A level binds one variable.
@@ -88,6 +89,10 @@ type path struct {
 
 	text  *model.Index // pathText
 	field string
+	// matches: what the last probe found for query, with the counts a
+	// ranked top-N scores from (pathText).
+	matches *engine.TextMatches
+	query   string
 
 	fixed  bool       // the probes are constant and worked out once
 	ranges []keyRange // pathIndex, when fixed
@@ -251,8 +256,13 @@ func (x *executor) planSource(pl *lang.Pipeline) (*plan, error) {
 		p.levels[i].conds = append(p.levels[i].conds, c.e)
 	}
 	if len(p.levels) == 1 {
-		if err := pc.topN(p); err != nil {
+		if err := pc.rankN(p); err != nil {
 			return nil, err
+		}
+		if p.rank == nil {
+			if err := pc.topN(p); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return p, nil
@@ -907,11 +917,12 @@ func (x *executor) textProbe(p *path, f *lang.Frame) ([]value.ID, bool, error) {
 	if err != nil {
 		return nil, false, nil
 	}
-	ids, err := x.tx.TextSearch(p.text, p.field, q)
+	m, err := x.tx.TextMatch(p.text, p.field, q)
 	if err != nil {
 		return nil, false, fail(p.cond, err)
 	}
-	return ids, true, nil
+	p.matches, p.query = m, t.Go() // for a ranked top-N
+	return m.IDs, true, nil
 }
 
 // eqKeys returns the index keys equal to v: one, or two for an entity
@@ -1222,7 +1233,7 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 		}
 		return emit(prow{vars: r.vars})
 	}
-	sorted := p.permuted || p.top != nil
+	sorted := p.permuted || p.top != nil || p.rank != nil
 	var out []srow
 	var walk func(i int, r srow) error
 	walk = func(i int, r srow) error {
@@ -1253,7 +1264,10 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 	}
 	var err error
 	done := false
-	if p.top != nil {
+	switch {
+	case p.rank != nil:
+		out, done, err = x.runRank(pl, p)
+	case p.top != nil:
 		out, done, err = x.runTop(pl, p)
 	}
 	if err == nil && !done {
@@ -1509,6 +1523,9 @@ func (p *plan) String() string {
 			dir = "desc"
 		}
 		parts = append(parts, fmt.Sprintf("top %d by %s %s", t.n, t.acc.Name, dir))
+	}
+	if r := p.rank; r != nil {
+		parts = append(parts, fmt.Sprintf("best %d by score", r.n))
 	}
 	return strings.Join(parts, "; ")
 }

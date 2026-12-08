@@ -141,6 +141,10 @@ func (x *executor) describe(pl *lang.Pipeline, p *plan) (*SourcePlan, error) {
 		sp.Top = fmt.Sprintf("read %s in %s order, stopping after %d rows", t.acc.Name, dir, t.n)
 		sp.TopLimit = t.n
 	}
+	if r := p.rank; r != nil {
+		sp.Top = fmt.Sprintf("rank the matches by score from %s, keeping the best %d", p.levels[0].path.text.Name, r.n)
+		sp.TopLimit = r.n
+	}
 	return sp, nil
 }
 

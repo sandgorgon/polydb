@@ -7,6 +7,15 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Added
 
+- **Ranked full-text search.** `score(d.body, $q)` rates how well a
+  text matches a search query (BM25: rare words and short texts weigh
+  more), for `sort score(d.body, $q) desc`. Right before a `limit`,
+  the text index ranks every match from its entries and the query reads
+  only the best: the top 50 of 2,500 matches in 3.2 ms instead of 22 ms
+  scoring each text. Text indexes store each text's length for this:
+  ones defined before 1.1 keep working for `search()`, and `score()`
+  asks for `rebuild index name` once. Statistics are sampled again
+  after the upgrade, to add the texts' average length.
 - **Purging one entity's history**, for erasure requests that can't wait
   for retention: `delete @p purge history` deletes an entity with its
   history, and `purge history of x` removes the history of an entity
@@ -55,6 +64,9 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Changed
 
+- **Searches through a text index are faster**: sorting the matches
+  compared IDs generically; a common word's 2,500 matches now take
+  2.2 ms instead of 3.8.
 - **A `limit` with no sort before it stops the work early.** The
   steps before it (`where`, `follow`, `let`, `show`, `skip`) run a row
   at a time, and the source and each `follow` stop once the limit has

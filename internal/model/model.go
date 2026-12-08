@@ -238,6 +238,10 @@ type Index struct {
 	Kind   value.ID
 	Unique bool
 	Text   bool // full-text index
+	// Scored: a full-text index that also stores each text's length in
+	// words, which score() needs. Set on text indexes defined or rebuilt
+	// by 1.1 and later.
+	Scored bool
 	Keys   []IndexKey
 }
 

@@ -75,6 +75,9 @@ type Context struct {
 	// NoStream runs every step to the end before the next, even before a
 	// limit (tests compare the two).
 	NoStream bool
+	// NoRank scores every match of a ranked search and sorts them all,
+	// instead of ranking them from the text index (tests compare the two).
+	NoRank bool
 	// LazyResults leaves large values in results as value.Lazy, for
 	// callers that send or read them a piece at a time. Otherwise they
 	// are loaded (within MaxMemory).

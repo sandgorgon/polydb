@@ -438,6 +438,23 @@ func (e *Edit) checkIndexFields(ix *model.Index, k *model.Kind) error {
 	return nil
 }
 
+// ScoreIndex marks a full-text index as storing text lengths, when it is
+// rebuilt.
+func (e *Edit) ScoreIndex(name string) error {
+	ix, ok := e.c.indexes.get(name)
+	if !ok {
+		return fmt.Errorf("no index %s", name)
+	}
+	if !ix.Text || ix.Scored {
+		return nil
+	}
+	cp := *ix
+	cp.Scored = true
+	e.c.indexes.byID[ix.ID] = &cp
+	e.dirty[defKey{defIndex, ix.ID}] = true
+	return nil
+}
+
 // DropIndex removes an index.
 func (e *Edit) DropIndex(name string) error {
 	ix, ok := e.c.indexes.get(name)

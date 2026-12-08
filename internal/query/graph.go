@@ -34,6 +34,7 @@ type graph struct {
 	relBytes int64
 	hidden   map[value.ID]bool // entities the user can't read
 	access   Access
+	scoring  scoring
 }
 
 // part is what has been read of an entity one field at a time: its kind

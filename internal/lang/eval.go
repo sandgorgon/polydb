@@ -28,6 +28,11 @@ type Graph interface {
 	Format(name string) (value.Format, bool)
 	// DatabaseMeta reads metadata of the database in use (database::name).
 	DatabaseMeta(name string) (value.Value, error)
+	// TextScorer returns the scorer for score(): query q (whose text is
+	// query) on the field of the entity's kind, through its full-text
+	// index. The same field and query give the same scorer throughout a
+	// statement.
+	TextScorer(id value.ID, field, query string, q *fulltext.Query) (*fulltext.Scorer, error)
 }
 
 // Row holds a pipeline row's variables. Entities are bound as refs,
