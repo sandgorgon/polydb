@@ -722,7 +722,7 @@ func (x *executor) startNodes(pn *lang.PNode, r prow) ([]start, error) {
 		var hidden error
 		err := x.tx.Entities(pn.Kind, func(id value.ID) bool {
 			var ok bool
-			if _, ok, hidden = x.graph.entity(id); hidden != nil {
+			if _, ok, hidden = x.graph.kindOf(id); hidden != nil {
 				return false
 			}
 			if ok {
@@ -751,7 +751,7 @@ func (x *executor) startNodes(pn *lang.PNode, r prow) ([]start, error) {
 		return nil, err
 	}
 	if owner, isRef := v.(value.Ref); isRef {
-		if _, visible, err := x.graph.entity(owner.Target); err != nil || !visible {
+		if _, visible, err := x.graph.kindOf(owner.Target); err != nil || !visible {
 			return nil, fail(pn, err)
 		}
 	}
@@ -849,7 +849,7 @@ func (x *executor) hops(e *lang.Edge, cur value.ID, props map[string]value.Value
 		if depth == hi {
 			return nil
 		}
-		rels, err := x.edgeRelations(e, node)
+		rels, err := x.edgeRelations(e, node, props != nil || e.Var != "")
 		if err != nil {
 			return err
 		}
@@ -859,6 +859,9 @@ func (x *executor) hops(e *lang.Edge, cur value.ID, props map[string]value.Value
 			}
 			if !propsMatch(rel, props) {
 				continue
+			}
+			if e.Var != "" {
+				x.graph.keepRelation(rel) // later steps read its properties
 			}
 			other := rel.To
 			switch {
@@ -883,8 +886,9 @@ func (x *executor) hops(e *lang.Edge, cur value.ID, props map[string]value.Value
 }
 
 // edgeRelations lists the relations of an edge's types touching node in
-// the edge's direction.
-func (x *executor) edgeRelations(e *lang.Edge, node value.ID) ([]*model.Relation, error) {
+// the edge's direction, with their properties only when withProps (the
+// edge filters on them or binds the relation for later steps).
+func (x *executor) edgeRelations(e *lang.Edge, node value.ID, withProps bool) ([]*model.Relation, error) {
 	dir := engine.Out
 	switch e.Dir {
 	case lang.DirIn:
@@ -898,7 +902,11 @@ func (x *executor) edgeRelations(e *lang.Edge, node value.ID) ([]*model.Relation
 	}
 	var out []*model.Relation
 	for _, t := range types {
-		rels, err := x.tx.Relations(node, dir, t)
+		list := x.tx.Edges
+		if withProps {
+			list = x.tx.Relations
+		}
+		rels, err := list(node, dir, t)
 		if err != nil {
 			return nil, fail(e, err)
 		}
@@ -946,11 +954,11 @@ func (x *executor) nodeMatches(pn *lang.PNode, id value.ID, r prow) (prow, bool,
 		}
 		owner = f.Entity
 	}
-	e, ok, err := x.graph.entity(owner)
+	k, ok, err := x.graph.kindOf(owner)
 	if err != nil || !ok {
 		return r, false, fail(pn, err)
 	}
-	if pn.Kind != "" && (e.Kind == nil || e.Kind.Name != pn.Kind) {
+	if pn.Kind != "" && (k == nil || k.Name != pn.Kind) {
 		return r, false, nil
 	}
 	return r.with(pn.Var, value.Ref{Target: owner}), true, nil

@@ -216,6 +216,17 @@ func (tx *Tx) Relation(id value.ID) (*model.Relation, error) {
 // Relations returns the relations touching node in the given direction,
 // optionally only those of type typ ("" for any), in key order.
 func (tx *Tx) Relations(node value.ID, dir Direction, typ string) ([]*model.Relation, error) {
+	return tx.relations(node, dir, typ, true)
+}
+
+// Edges is Relations without the relations' properties (Props is
+// empty): what the adjacency keys alone hold, without reading each
+// relation's record. For walks that need only where relations lead.
+func (tx *Tx) Edges(node value.ID, dir Direction, typ string) ([]*model.Relation, error) {
+	return tx.relations(node, dir, typ, false)
+}
+
+func (tx *Tx) relations(node value.ID, dir Direction, typ string, props bool) ([]*model.Relation, error) {
 	var typeID []value.ID
 	if typ != "" {
 		rt, ok := tx.Catalog().RelationType(typ)
@@ -242,6 +253,14 @@ func (tx *Tx) Relations(node value.ID, dir Direction, typ string) ([]*model.Rela
 				return nil
 			}
 			seen[e.Relation] = true
+			if !props {
+				rel := &model.Relation{ID: e.Relation, Type: e.Type, From: e.Node, To: e.Other}
+				if e.Dir == keys.PrefixIn {
+					rel.From, rel.To = e.Other, e.Node
+				}
+				out = append(out, rel)
+				return nil
+			}
 			rel, err := tx.Relation(e.Relation)
 			if err != nil {
 				return err

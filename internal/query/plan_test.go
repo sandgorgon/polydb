@@ -457,6 +457,47 @@ func FuzzSearch(f *testing.F) {
 	})
 }
 
+// TestSearchSeesOwnWrites: rows a text index finds aren't checked with
+// search() again, so the index must reflect the transaction's own
+// creates, updates and deletes, as matching each text would.
+func TestSearchSeesOwnWrites(t *testing.T) {
+	s := newSession(t)
+	s.run(`define kind Note { title: text, body: text? }; define text index note_body on Note(body);
+		create Note { title: "a", body: "alpha beta" }; create Note { title: "b", body: "beta" };
+		create Note { title: "c", body: "gamma" }`)
+	tx := s.db.Begin(engine.TxOptions{User: "tester"})
+	defer tx.Rollback()
+	for _, src := range []string{
+		`find Note n | where n.title = "a" | update n set body = "gamma"`,
+		`find Note n | where n.title = "b" | delete n`,
+		`create Note { title: "d", body: "beta delta" }`,
+		`find Note n | where n.title = "c" | update n unset body`,
+	} {
+		st, err := lang.ParseStatement(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Exec(&Context{Tx: tx}, st); err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+	}
+	for q, want := range map[string]string{"beta": `"d"`, "gamma": `"a"`, "alpha": "", "delta": `"d"`} {
+		for _, noPlanner := range []bool{false, true} {
+			st, err := lang.ParseStatement(`find Note n | where search(n.body, $q) | sort n.title | show n.title`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Exec(&Context{Tx: tx, Params: map[string]value.Value{"q": value.MustText(q)}, NoPlanner: noPlanner}, st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := render(res); got != want {
+				t.Errorf("search %q (noPlanner %v): got %q, want %q", q, noPlanner, got, want)
+			}
+		}
+	}
+}
+
 func pick[T any](rng *rand.Rand, xs ...T) T { return xs[rng.IntN(len(xs))] }
 
 // estimate plans a query and returns each variable's estimate.

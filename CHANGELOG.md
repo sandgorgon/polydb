@@ -3,6 +3,28 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
+## 1.1.0 (unreleased)
+
+### Changed
+
+- **Faster queries that follow relations or search text.** Results
+  are unchanged; only less is read:
+  - Rows a full-text index finds aren't checked with `search()` again,
+    which loaded and re-tokenized the text of every match: a search
+    matching many entities is about 5× faster (9× on 35,000 matches).
+  - A `follow` checks the kind of the entity it reaches without
+    loading its fields, and when it neither filters on nor binds the
+    relation, it reads where relations lead from the adjacency index
+    without loading each relation: 1.5–2.6× faster.
+  - A query reads only the fields it uses of the entities it visits
+    more than once, loading an entity whole only once it has read
+    several of its fields; `::id` and `::kind` no longer load the
+    entity, and `sort … limit` over many rows is 2–2.6× faster.
+  - Relations a `follow` binds to a variable are kept for the rest of
+    the statement, so properties read after a `group by` or `sort`
+    aren't loaded again. They count, with the rows, against the
+    statement's memory limit.
+
 ## 1.0.3 (2026-12-05)
 
 ### Fixed
