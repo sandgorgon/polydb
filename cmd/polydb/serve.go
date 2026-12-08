@@ -123,6 +123,10 @@ func serve(ctx context.Context, c serveConfig, out, errOut io.Writer, ready func
 		OnSlowQuery: func(q engine.SlowQuery) {
 			logger.Warn("slow query", "duration", q.Duration, "user", q.User, "database", q.Database,
 				"statement", q.Statement, "rows", q.Rows, "affected", q.Affected, "plan", q.Plan, "error", q.Err)
+		},
+		OnPurge: func(p engine.Purge) {
+			logger.Warn("history purged", "user", p.User, "database", p.Database, "entity", p.Entity.String(),
+				"versions", p.Versions, "deleted", p.Deleted)
 		}})
 	if err != nil {
 		return err

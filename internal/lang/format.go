@@ -360,6 +360,12 @@ func (f *formatter) stmt(s Stmt) {
 	case *Delete:
 		f.w("delete ")
 		f.target(s.Target)
+		if s.Purge {
+			f.w(" purge history")
+		}
+	case *PurgeHistory:
+		f.w("purge history of ")
+		f.target(s.Target)
 	case *Relate:
 		f.w("relate ")
 		f.nodeRef(s.From)

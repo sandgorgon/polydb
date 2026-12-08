@@ -48,9 +48,11 @@ func (tx *Tx) recordHistory(st *entState, stored map[string]value.Value) error {
 	if st.deleted {
 		if !tracked {
 			// Nothing can read the versions of a deleted entity whose
-			// kind has no history.
+			// kind has no history, nor its life record (which a purge
+			// of its history leaves).
 			p := keys.HistoryEntity(id)
 			tx.t.DeleteRange(p, storage.PrefixEnd(p))
+			tx.t.Delete(keys.Life(id))
 			return nil
 		}
 		life, err := tx.life(id)

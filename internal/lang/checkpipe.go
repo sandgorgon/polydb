@@ -267,6 +267,8 @@ func (c *checker) dataStep(st *DataStep, sc *scope) (string, error) {
 		return "update", c.update(s, sc)
 	case *Delete:
 		return "delete", c.stmt(s, sc)
+	case *PurgeHistory:
+		return "purge", c.stmt(s, sc)
 	case *Unrelate:
 		return "unrelate", c.unrelate(s, sc)
 	case *Push:

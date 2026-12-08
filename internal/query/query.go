@@ -358,6 +358,9 @@ func (x *executor) stmt(s lang.Stmt) (*Result, error) {
 	case *lang.Delete:
 		n, err := x.delete(s, nil)
 		return &Result{Affected: n}, err
+	case *lang.PurgeHistory:
+		n, err := x.purge(s, nil)
+		return &Result{Affected: n}, err
 	case *lang.Relate:
 		return x.relate(s, nil)
 	case *lang.Unrelate:

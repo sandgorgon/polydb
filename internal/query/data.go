@@ -327,13 +327,66 @@ func (x *executor) setIn(as *lang.Assign, cur value.Value, steps []lang.LStep, f
 }
 
 func (x *executor) delete(s *lang.Delete, row lang.Row) (int, error) {
+	if s.Purge {
+		if err := x.needPurge(s); err != nil {
+			return 0, err
+		}
+	}
 	id, err := x.entityTarget(s.Target, row, security.Write)
 	if err != nil {
 		return 0, err
 	}
 	err = x.tx.Delete(id)
+	if err == nil && s.Purge {
+		_, err = x.tx.PurgeHistory(id)
+	}
 	x.graph.reset()
 	return 1, fail(s, err)
+}
+
+// purge runs purge history of x (spec/rhizome.md §10). x may be a
+// deleted entity, so it is resolved without checking that it exists. It
+// affects one entity, or none when there was no history to remove.
+func (x *executor) purge(s *lang.PurgeHistory, row lang.Row) (int, error) {
+	if err := x.needPurge(s); err != nil {
+		return 0, err
+	}
+	v, err := x.eval(s.Target, frame(row))
+	if err != nil {
+		return 0, err
+	}
+	var id value.ID
+	switch v := v.(type) {
+	case value.Ref:
+		id = v.Target
+	case value.ID:
+		id = v
+	default:
+		if value.IsNull(v) {
+			return 0, errAt(s.Target, "not_found", "%s is null", lang.FormatExpr(s.Target))
+		}
+		return 0, errAt(s.Target, "type", "%s is %s, not an entity", lang.FormatExpr(s.Target), v.Code())
+	}
+	if n, ok, err := x.tx.Exists(id); err != nil {
+		return 0, fail(s, err)
+	} else if ok && n != model.NodeEntity {
+		return 0, errAt(s.Target, "type", "%s is a %s, not an entity", lang.FormatExpr(s.Target), n)
+	}
+	done, err := x.tx.PurgeHistory(id)
+	x.graph.reset()
+	if err != nil || !done {
+		return 0, fail(s, err)
+	}
+	return 1, nil
+}
+
+// needPurge requires admin on the database: a purge removes what anyone
+// could read of the past, whatever kinds they may read.
+func (x *executor) needPurge(n lang.Node) error {
+	if x.ctx.Access == nil || x.can(security.Admin, nil) {
+		return nil
+	}
+	return errAt(n, "permission", "purging history needs admin permission on the database")
 }
 
 // node resolves one end of a relate or unrelate: an entity, or one of its

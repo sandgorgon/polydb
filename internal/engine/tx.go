@@ -41,6 +41,7 @@ type Tx struct {
 	startAlterJob bool       // this transaction starts a background alter
 	blobSync      []blob.Loc // chunks to sync before committing
 	commitSeq     *uint64    // set to the commit's sequence number
+	purged        []Purge    // histories purged, for the log once committed
 }
 
 // Catalog returns the catalog as this transaction sees it, including its
@@ -99,6 +100,7 @@ func (tx *Tx) Commit() error {
 	for kind, n := range tx.changed {
 		tx.db.changes(kind).Add(int64(n))
 	}
+	tx.notePurges()
 	return nil
 }
 

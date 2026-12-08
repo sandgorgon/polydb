@@ -275,6 +275,12 @@ func (c *checker) stmt(s Stmt, sc *scope) error {
 			err = errAt(s.P, "type", "delete removes entities; use unrelate to remove a relation")
 		}
 		return err
+	case *PurgeHistory:
+		t, err := c.target(s.Target, sc)
+		if err == nil && t.Form == FormRelation {
+			err = errAt(s.P, "type", "relations have no history to purge")
+		}
+		return err
 	case *Relate:
 		return c.relate(s, sc)
 	case *Unrelate:

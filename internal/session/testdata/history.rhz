@@ -145,10 +145,76 @@ alter kind Ledger drop history;
 find Ledger l as of t"2026-06-03T12:00:00Z" | show l.amount;
 // error not_found: amount has no history
 
+// Purging an entity's history removes its versions and its life record
+// at once, so no read of the past finds it (an erasure request can't wait
+// for retention). It needs admin on the database.
+define kind Patient history { name: text, notes: text? };
+// clock 2026-07-01T00:00:00Z
+create Patient @p1 { name: "P1", notes: "a" };
+create Patient @p2 { name: "P2" };
+create Patient @p3 { name: "P3", notes: "x" };
+// clock 2026-07-02T00:00:00Z
+update @p1 set notes = "b";
+update @p3 set notes = "y";
+delete @p2;
+// clock 2026-07-03T00:00:00Z
+find Patient p as of t"2026-07-01T12:00:00Z" | sort p.name | show p.name;
+// => "P1"
+// => "P2"
+// => "P3"
+
+// Deleting with its history: nothing of it can be read as of any time.
+delete @p1 purge history;
+// affected: 1
+find Patient p as of t"2026-07-01T12:00:00Z" | sort p.name | show p.name;
+// => "P2"
+// => "P3"
+
+// A deleted entity's history, later: purging what isn't there affects
+// nothing.
+purge history of @p2;
+// affected: 1
+purge history of @p2;
+// affected: 0
+find Patient p as of t"2026-07-01T12:00:00Z" | sort p.name | show p.name;
+// => "P3"
+
+// A current entity: its history starts again now, from its current
+// values, and reads of an earlier time don't find it.
+purge history of @p3;
+// affected: 1
+history @p3.notes;
+// => t"2026-07-03T00:00:00Z" | "y"
+find Patient p as of t"2026-07-01T12:00:00Z" | show count();
+// => 0
+// clock 2026-07-04T00:00:00Z
+update @p3 set notes = "z";
+find Patient p as of t"2026-07-03T12:00:00Z" | show p.name, p.notes;
+// => "P3" | "y"
+
+// A kind without history whose fields keep it: the same, field by field.
+purge history of @alice;
+// affected: 1
+history @alice.salary;
+// => t"2026-07-04T00:00:00Z" | null
+find Person p as of t"2026-02-15T00:00:00Z" | where p::id = @alice | show count();
+// => 0
+// As a pipeline step.
+create Patient @p4 { name: "P4" };
+find Patient p | where p.name = "P4" | purge history of p;
+// affected: 1
+purge history of @acme;
+// error not_found
+
 // Reading the past needs read permission.
 create user eve password "pw";
 grant read on kind Account to eve;
+grant read, write on kind Patient to eve;
 // as eve
+find Patient p | where p.name = "P3" | purge history of p;
+// error permission: needs admin permission on the database
+find Patient p | where p.name = "P3" | delete p purge history;
+// error permission: needs admin permission on the database
 find Account a as of t"2026-02-15T00:00:00Z" | show count();
 // => 2
 find Person p as of t"2026-02-15T00:00:00Z" | show p.salary;

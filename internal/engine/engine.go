@@ -79,6 +79,9 @@ type Options struct {
 	// set, receives each one.
 	SlowQuery   time.Duration
 	OnSlowQuery func(SlowQuery)
+	// OnPurge, if set, receives each entity history purge once it commits
+	// (spec/rhizome.md §10), for the server to log.
+	OnPurge func(Purge)
 	// Limits bound what statements, connections and uploads may use
 	// (spec/rhizome.md §4, Limits).
 	Limits Limits
