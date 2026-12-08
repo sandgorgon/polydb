@@ -287,8 +287,9 @@ Rules for all collections:
 |---|---|---|
 | `int` | `bigint`, `decimal` | arithmetic with that type, or writing to a field of that type |
 | `bigint` | `decimal` | same |
-| `text` literal | `doc<F>` | writing to a `doc<F>` field; validated, error if invalid |
-| `text` literal | `time`, `date`, `duration`, `id` | writing to a field of that type; parsed, error if invalid |
+| `text` literal or parameter | `doc<F>` | writing to a `doc<F>` field; validated, error if invalid |
+| `text` literal or parameter | `time`, `date`, `duration`, `id` | writing to a field of that type; parsed, error if invalid |
+| `id` literal or parameter | `ref<K>`, `ref` | writing to a field of that type; the target is checked as for any ref |
 | `ref<K>` | `ref` | always |
 | any value | `any`, or a `union` that includes its type | always |
 | `T` | `T?` | always |

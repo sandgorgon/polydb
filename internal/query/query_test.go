@@ -494,3 +494,44 @@ func TestJSONFormatDeclaredTypes(t *testing.T) {
 	s.run(`create Note { body: "{\"title\": \"t\"}" }`)
 	s.wantErr(`create Note { body: "{\"title\": \"t\", \"owner\": \"x\"}" }`, "type", `record field "owner"`)
 }
+
+// A parameter written to a field converts as a literal would
+// (spec/types.md §10.1): text to a doc, time, date, duration or id, and an
+// ID to a ref.
+func TestParamsConvertOnWrite(t *testing.T) {
+	s := newSession(t)
+	s.run(`define format src : json { url: text, retrieved: date };
+		define kind Org { name: text };
+		define kind Fact { claim: text, src: doc<src>, seen: date?, org: ref<Org>?, orgs: list<ref<Org>>?, about: id? }`)
+	s.run(`create Org @acme { name: "Acme" }`)
+	res, err := s.exec(`find @acme as o | show o::id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme := res.Rows[0][0].(value.ID)
+	s.params = map[string]value.Value{
+		"src":   value.MustText(`{"url": "u", "retrieved": "2026-12-08"}`),
+		"seen":  value.MustText("2026-12-01"),
+		"org":   acme,
+		"about": value.MustText(acme.String()[1:]),
+	}
+	s.run(`create Fact { claim: "c", src: $src, seen: $seen, org: $org, orgs: [$org], about: $about }`)
+	s.want(`find Fact f | show f.src->retrieved, f.seen, f.org.name, f.orgs[0].name, f.about`,
+		`d"2026-12-08" | d"2026-12-01" | "Acme" | "Acme" | `+acme.String())
+	s.run(`find Fact f | update f set seen = $seen`)
+
+	s.params = map[string]value.Value{"src": value.MustText(`{"url": "u"}`), "bad": value.MustText("Dec 1")}
+	s.wantErr(`create Fact { claim: "d", src: $src }`, "type", `$src isn't a valid doc<src>`)
+	s.wantErr(`create Fact { claim: "d", src: "{\"url\": \"u\", \"retrieved\": \"2026-12-08\"}", seen: $bad }`, "type", `$bad isn't a valid date`)
+	s.params = map[string]value.Value{"none": value.ID{1}, "bad": value.MustText("Dec 1")}
+	s.run(`create Fact @f2 { claim: "e", src: "{\"url\": \"u\", \"retrieved\": \"2026-12-08\"}" }`)
+	fres, err := s.exec(`find @f2 as f | show f::id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.params["fact"] = fres.Rows[0][0].(value.ID)
+	s.wantErr(`update @f2 set org = $fact`, "type", "is not a Org")
+	s.wantErr(`update @f2 set org = $none`, "constraint", "doesn't exist")
+	// Elsewhere a parameter keeps its type.
+	s.wantErr(`find Fact f | show f.seen = $bad`, "type", "")
+}

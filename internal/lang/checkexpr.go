@@ -872,8 +872,14 @@ func (c *checker) write(e Expr, dst *value.Type, sc *scope) error {
 	d := value.Required(dst)
 	switch x := e.(type) {
 	case *Lit:
-		if ok, err := c.convertLit(x, dst); ok || err != nil {
+		if ok, err := c.convertConst(x, x.Val, dst); ok || err != nil {
 			return err
+		}
+	case *ParamRef:
+		if v, set := c.env.Params[x.Name]; set {
+			if ok, err := c.convertConst(x, v, dst); ok || err != nil {
+				return err
+			}
 		}
 	case *ListLit:
 		var elem *value.Type
@@ -1005,13 +1011,15 @@ func (c *checker) writeRecord(m *MapLit, dst *value.Type, sc *scope) error {
 	return nil
 }
 
-// convertLit converts a literal for a write where spec/types.md §10.1
-// allows it. It reports whether it handled the literal.
-func (c *checker) convertLit(l *Lit, dst *value.Type) (bool, error) {
+// convertConst converts the value of a literal or a parameter, e, for a
+// write where spec/types.md §10.1 allows it. It reports whether it
+// handled e. A parameter's value is known when the statement is
+// checked, which happens for every execution.
+func (c *checker) convertConst(e Expr, val value.Value, dst *value.Type) (bool, error) {
 	d := value.Required(dst)
 	var out value.Value
 	var err error
-	switch v := l.Val.(type) {
+	switch v := val.(type) {
 	case value.Text:
 		s := v.Go()
 		switch d.Code {
@@ -1025,7 +1033,7 @@ func (c *checker) convertLit(l *Lit, dst *value.Type) (bool, error) {
 				f, ok = value.LookupFormat(d.Name)
 			}
 			if !ok {
-				return true, errAt(l.P, "not_found", "no format %s", d.Name)
+				return true, errAt(e.Position(), "not_found", "no format %s", d.Name)
 			}
 			out, err = value.NewDoc(f, s)
 		default:
@@ -1040,9 +1048,9 @@ func (c *checker) convertLit(l *Lit, dst *value.Type) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return true, typeErr(l.P, "%s isn't a valid %s: %v", FormatExpr(l), d, err)
+		return true, typeErr(e.Position(), "%s isn't a valid %s: %v", FormatExpr(e), d, err)
 	}
-	c.info.Consts[l] = out
-	c.info.Types[l] = valueOf(d)
+	c.info.Consts[e] = out
+	c.info.Types[e] = valueOf(d)
 	return true, nil
 }
