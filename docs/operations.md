@@ -196,9 +196,23 @@ history at once, then remove it from the storage files:
 
 ```rhizome norun
 find Person p | where p.email = $email | delete p purge history;
-purge history of $id;          // someone deleted earlier
 compact database shop;         // once for a batch of purges, e.g. daily
 ```
+
+Someone deleted earlier, the usual way, is no longer found by `find`,
+and a query `as of` a past time can read them but can't change data.
+So take two steps: find their ID as of a time they still existed,
+then purge it by ID:
+
+```rhizome norun
+find Person p as of $t | where p.email = $email | show p::id;
+purge history of $id;          // the ID the query returned
+```
+
+`$t` must be a time when they existed and that history still covers.
+It's easier still if your application records the IDs of the entities
+it deletes, for example when it merges duplicates: purge those
+directly.
 
 Purging and compacting need admin on the database, and the server logs
 each purge (who, which database, the entity's ID; never values).
