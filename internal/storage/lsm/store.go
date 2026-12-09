@@ -677,6 +677,7 @@ type Metrics struct {
 	Levels        [numLevels]LevelMetrics
 	Memtables     int // including the active one
 	MemtableBytes int64
+	LogBytes      int64 // the write-ahead log's files: writes not yet in tables
 
 	Stalls       int64         // writes that waited for flushes or compactions
 	StallTime    time.Duration // how long they waited in all
@@ -702,6 +703,9 @@ func (s *Store) Metrics() Metrics {
 	for _, mt := range append([]*memtable{rs.mem}, rs.imms...) {
 		m.Memtables++
 		m.MemtableBytes += mt.size.Load()
+	}
+	if s.log != nil {
+		m.LogBytes, _ = s.log.Bytes()
 	}
 	return m
 }

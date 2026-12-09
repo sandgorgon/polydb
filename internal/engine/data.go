@@ -130,7 +130,7 @@ func (tx *Tx) checkRefTarget(field string, kinds []string, r value.Ref) error {
 			return nil
 		}
 	}
-	return errorf(CodeType, "field %s: ref target %s is not a %s", field, r.Target, joinOr(kinds))
+	return errorf(CodeType, "field %s: ref target %s is not of kind %s", field, r.Target, joinOr(kinds))
 }
 
 func joinOr(names []string) string {

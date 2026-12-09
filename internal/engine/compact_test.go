@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,4 +108,71 @@ func TestCompactAfterPurge(t *testing.T) {
 	if len(filesHolding(t, fs, "data", []byte("kept-photo-kept-photo-"))) == 0 {
 		t.Error("the kept photo is gone from disk")
 	}
+}
+
+// storageOnDisk sums the sizes of a database's tables, log and blob
+// segments, as its files on disk hold them.
+func storageOnDisk(t *testing.T, fs vfs.FS, dir string) int64 {
+	t.Helper()
+	var n int64
+	var walk func(dir string, counted bool)
+	walk = func(dir string, counted bool) {
+		names, err := fs.List(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			p := vfs.Join(dir, name)
+			if _, err := fs.List(p); err == nil {
+				walk(p, name == "wal" || name == "blobs")
+				continue
+			}
+			if !counted && !strings.HasSuffix(name, ".sst") {
+				continue
+			}
+			f, err := fs.Open(p)
+			if err != nil {
+				continue
+			}
+			size, err := f.Size()
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += size
+		}
+	}
+	walk(dir, false)
+	return n
+}
+
+// The sizes compact database reports are those of the files on disk,
+// including writes still only in the log, which compacting flushes to
+// tables: reporting tables alone made a fresh database seem to grow.
+func TestCompactSizes(t *testing.T) {
+	fs := vfs.NewMem()
+	eng := must(Open(Options{Dir: "data", FS: fs, Now: func() time.Time { return clock }, HistorySweep: -1, StatsRefresh: -1}))
+	defer eng.Close()
+	db := must(eng.CreateDatabase("test"))
+	update(t, db, func(tx *Tx) error {
+		_, err := tx.DefineKind(model.Kind{Name: "P", Fields: []model.FieldDef{fd("note", "text")}})
+		return err
+	})
+	for i := range 200 {
+		create(t, db, "P", Fields{"note": value.MustText(strings.Repeat("x", 500) + strconv.Itoa(i))})
+	}
+	dir := eng.databasesDir() // the only database
+	before := storageOnDisk(t, fs, dir)
+	if m := db.mgr.Store().(compactor).Metrics(); m.LogBytes == 0 {
+		t.Fatal("nothing in the log, so the test proves nothing")
+	}
+	res, err := db.Compact(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := storageOnDisk(t, fs, dir)
+	if res.BytesBefore != before || res.BytesAfter != after {
+		t.Errorf("reported %d → %d, on disk %d → %d", res.BytesBefore, res.BytesAfter, before, after)
+	}
+	t.Logf("%d → %d bytes", before, after)
 }

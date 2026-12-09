@@ -55,8 +55,9 @@ func (db *DB) Compact(ctx context.Context) (CompactResult, error) {
 	return r, nil
 }
 
-// storageBytes is the database's size on disk: its tables and blob
-// segments (0 for a memory database's tables).
+// storageBytes is the database's size on disk: its tables, its
+// write-ahead log (writes not yet flushed to tables, which compacting
+// flushes) and its blob segments (0 for a memory database's tables).
 func (db *DB) storageBytes() int64 {
 	var n int64
 	if c, ok := db.mgr.Store().(compactor); ok {
@@ -64,6 +65,7 @@ func (db *DB) storageBytes() int64 {
 		for _, l := range m.Levels {
 			n += int64(l.Bytes)
 		}
+		n += m.LogBytes
 	}
 	total, _ := db.blobs.Size()
 	return n + total

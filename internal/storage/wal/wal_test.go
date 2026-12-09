@@ -308,3 +308,41 @@ func FuzzReplay(f *testing.F) {
 		l.Close()
 	})
 }
+
+// Bytes is the size of every segment file, the current one included,
+// and shrinks as segments are removed.
+func TestBytes(t *testing.T) {
+	fs := vfs.NewMem()
+	l, _ := open(t, fs, Options{SegmentSize: 100})
+	defer l.Close()
+	for i := range 20 {
+		appendAll(t, l, fmt.Sprintf("record %02d %s", i, strings.Repeat("x", i)))
+	}
+	onDisk := func() int64 {
+		names, err := fs.List("/db/wal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		for _, name := range names {
+			f, err := fs.Open("/db/wal/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			size, _ := f.Size()
+			f.Close()
+			n += size
+		}
+		return n
+	}
+	got, err := l.Bytes()
+	if err != nil || got != onDisk() || l.Segment() < 5 {
+		t.Fatalf("Bytes %d, %v; on disk %d in %d segments", got, err, onDisk(), l.Segment())
+	}
+	if err := l.RemoveBefore(l.Segment()); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := l.Bytes(); after != onDisk() || after >= got {
+		t.Errorf("after removing segments: Bytes %d, on disk %d, before %d", after, onDisk(), got)
+	}
+}
