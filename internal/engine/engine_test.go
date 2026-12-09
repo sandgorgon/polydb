@@ -356,7 +356,7 @@ func TestRefs(t *testing.T) {
 	bob := create(t, db, "Person", Fields{"name": txt("Bob"), "email": txt("b@x.io"), "manager": value.Ref{Target: ann}})
 	team := create(t, db, "Team", Fields{"lead": value.Ref{Target: ann}, "members": must(value.NewList(value.Ref{Target: bob}))})
 
-	wantCode(t, db, CodeType, "is not a Person", func(tx *Tx) error {
+	wantCode(t, db, CodeType, "is not of kind Person", func(tx *Tx) error {
 		return tx.Set(bob, Fields{"manager": value.Ref{Target: team}})
 	})
 	wantCode(t, db, CodeConstraint, "doesn't exist", func(tx *Tx) error {
@@ -915,8 +915,8 @@ func TestNestedRefsAndAnyQueues(t *testing.T) {
 	}
 	update(t, db, add("union<ref<Person> | ref<City>>", value.Ref{Target: city}))
 	update(t, db, add("map<text, ref<Person>>", must(value.MapOfText(map[string]value.Value{"boss": value.Ref{Target: ann}}))))
-	wantCode(t, db, CodeType, "is not a Person", add("map<text, ref<Person>>", must(value.MapOfText(map[string]value.Value{"boss": value.Ref{Target: city}}))))
-	wantCode(t, db, CodeType, "is not a Person", add("record{who: ref<Person>}", must(value.NewRecord([]string{"who"}, []value.Value{value.Ref{Target: city}}))))
+	wantCode(t, db, CodeType, "is not of kind Person", add("map<text, ref<Person>>", must(value.MapOfText(map[string]value.Value{"boss": value.Ref{Target: city}}))))
+	wantCode(t, db, CodeType, "is not of kind Person", add("record{who: ref<Person>}", must(value.NewRecord([]string{"who"}, []value.Value{value.Ref{Target: city}}))))
 	wantCode(t, db, CodeNotFound, "no kind Nope", add("ref<Nope>", value.Null))
 
 	// A queue held in an any field can be pushed to and popped.

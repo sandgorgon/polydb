@@ -432,6 +432,33 @@ func (l *Log) Segment() uint64 {
 	return l.seg
 }
 
+// Bytes returns the size of the log's segment files.
+func (l *Log) Bytes() (int64, error) {
+	segs, err := segments(l.o.FS, l.o.Dir)
+	if err != nil {
+		return 0, err
+	}
+	l.mu.Lock()
+	cur, n := l.seg, l.size
+	l.mu.Unlock()
+	for _, s := range segs {
+		if s == cur {
+			continue
+		}
+		f, err := l.o.FS.Open(vfs.Join(l.o.Dir, segName(s)))
+		if err != nil {
+			continue // removed meanwhile
+		}
+		size, err := f.Size()
+		f.Close()
+		if err != nil {
+			return 0, err
+		}
+		n += size
+	}
+	return n, nil
+}
+
 // RemoveBefore deletes the segments numbered below n.
 func (l *Log) RemoveBefore(n uint64) error {
 	segs, err := segments(l.o.FS, l.o.Dir)

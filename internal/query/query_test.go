@@ -530,7 +530,7 @@ func TestParamsConvertOnWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.params["fact"] = fres.Rows[0][0].(value.ID)
-	s.wantErr(`update @f2 set org = $fact`, "type", "is not a Org")
+	s.wantErr(`update @f2 set org = $fact`, "type", "is not of kind Org")
 	s.wantErr(`update @f2 set org = $none`, "constraint", "doesn't exist")
 	// Elsewhere a parameter keeps its type.
 	s.wantErr(`find Fact f | show f.seen = $bad`, "type", "")
