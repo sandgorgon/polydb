@@ -194,11 +194,25 @@ func checkCrashed(t *testing.T, db *DB, acked []map[value.ID]int, inflight []*op
 // Large values written, rewritten, shared and collected survive a crash
 // as acknowledged, and the store stays collectable.
 func TestCrashBlobs(t *testing.T) {
-	rng := rand.New(rand.NewPCG(9, 9))
 	iters := 12
 	if testing.Short() {
 		iters = 3
 	}
+	crashBlobs(t, rand.New(rand.NewPCG(9, 9)), iters, false)
+}
+
+// The same with compact database running over and over beside the
+// collector: rewriting every segment with garbage and compacting every
+// level, cut anywhere, loses nothing acknowledged.
+func TestCrashCompact(t *testing.T) {
+	iters := 12
+	if testing.Short() {
+		iters = 3
+	}
+	crashBlobs(t, rand.New(rand.NewPCG(10, 10)), iters, true)
+}
+
+func crashBlobs(t *testing.T, rng *rand.Rand, iters int, compact bool) {
 	for iter := range iters {
 		mem := vfs.NewMem()
 		eng := must(Open(crashOptions(mem)))
@@ -206,6 +220,18 @@ func TestCrashBlobs(t *testing.T) {
 		defineF(t, db)
 		var stop atomic.Bool
 		cw, wg := runCrashWriters(t, db, 3, &stop, rng)
+		var compacted atomic.Int64
+		if compact {
+			wg.Go(func() {
+				for !stop.Load() {
+					if _, err := db.Compact(context.Background()); err != nil && !IsConflict(err) {
+						return // the file system is gone (the crash) or failing
+					}
+					compacted.Add(1)
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
 		time.Sleep(time.Duration(10+rng.IntN(60)) * time.Millisecond)
 		cw.mu.Lock()
 		acked := make([]map[value.ID]int, len(cw.acked))
@@ -232,8 +258,8 @@ func TestCrashBlobs(t *testing.T) {
 			n += len(m)
 		}
 		st := must(blobStatsOf(db2))
-		t.Logf("iteration %d: %d entities acknowledged, collector freed %d blobs, moved %d chunks, deleted %d segments; after the crash %d blobs in %d segments",
-			iter, n, cw.collected.Blobs, cw.collected.Moved, cw.collected.Segments, st.Blobs, st.Segments)
+		t.Logf("iteration %d: %d entities acknowledged, collector freed %d blobs, moved %d chunks, deleted %d segments; %d compactions; after the crash %d blobs in %d segments",
+			iter, n, cw.collected.Blobs, cw.collected.Moved, cw.collected.Segments, compacted.Load(), st.Blobs, st.Segments)
 		checkCrashed(t, db2, acked, inflight)
 		// Collect what the crash left over, and check again.
 		if _, err := db2.CollectBlobs(context.Background()); err != nil {
