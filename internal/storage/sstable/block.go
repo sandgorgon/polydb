@@ -183,7 +183,10 @@ func (it *blockIter) header(off int) (shared, unshared, vlen, p int, ok bool) {
 		}
 		v[i], p = x, p+n
 	}
-	if v[1] > uint64(len(it.data)-p) || v[2] > uint64(len(it.data)-p)-v[1] {
+	// A key is no longer than the data it was built from, so neither is
+	// the part it shares; bounding it also keeps int(v[0]) from going
+	// negative and past the check in step.
+	if v[0] > uint64(len(it.data)) || v[1] > uint64(len(it.data)-p) || v[2] > uint64(len(it.data)-p)-v[1] {
 		return 0, 0, 0, 0, false
 	}
 	return int(v[0]), int(v[1]), int(v[2]), p, true
