@@ -5,6 +5,17 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ## 1.1.0 (unreleased)
 
+### Upgrading
+
+1.1 reads data directories, backups and exports from 1.0 as they are.
+One change to how data is stored: a text index defined, or rebuilt,
+by 1.1 also stores each text's length, for ranking (see ranked
+full-text search). Once a database has such an index, 1.0 refuses to
+open the data directory (`catalog: <index>: definition has 1 extra
+items`) rather than misread it. So take a backup before upgrading if
+you might go back to 1.0. Text indexes from 1.0 are left as they are
+until you rebuild them.
+
 ### Added
 
 - **Ranked full-text search.** `score(d.body, $q)` rates how well a
@@ -61,6 +72,10 @@ of release may change is in [compatibility](docs/compatibility.md).
   comes from `define format`, from `define kind`, `alter kind`, `define
   relation` and `alter relation` when a field uses such a format, and
   from `show formats`.
+- Package `value`: `ParseLiteral` reads text as a time, date, duration
+  or ID the way a literal written to such a field is read;
+  `JSONUnreadable` and `JSONFormatProblems` list the places in a shape
+  or format that no JSON value can fill.
 
 ### Changed
 
