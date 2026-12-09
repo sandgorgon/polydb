@@ -110,6 +110,13 @@ until you rebuild them.
     aren't loaded again. They count, with the rows, against the
     statement's memory limit.
 
+### Fixed
+
+- A storage table block with a malformed entry, but a valid checksum,
+  could make reading it panic instead of reporting the table corrupt.
+  Disk damage is caught by the checksum first, so this needed a block
+  written wrong. Found by fuzzing.
+
 ## 1.0.3 (2026-12-05)
 
 ### Fixed
