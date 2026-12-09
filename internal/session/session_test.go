@@ -27,6 +27,17 @@ func TestExecErrorIndex(t *testing.T) {
 	}
 }
 
+// score() passes the engine's error on with its code, not wrapped in a
+// second one ("unsupported: unsupported: …").
+func TestScoreErrorMessage(t *testing.T) {
+	s := newScriptSession(t, false)
+	_, err := s.Exec(context.Background(), `define kind Note { title: text }; create Note { title: "cafe" }; find Note n | show score(n.title, "cafe")`, nil)
+	var se *Error
+	if !errors.As(err, &se) || se.Code != "unsupported" || !strings.HasPrefix(se.Msg, "score needs a full-text index on Note.title") {
+		t.Fatalf("got %#v", err)
+	}
+}
+
 func TestParamsAndExplainAnalyze(t *testing.T) {
 	s := newScriptSession(t, false)
 	ctx := context.Background()

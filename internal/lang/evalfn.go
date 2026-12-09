@@ -1034,10 +1034,7 @@ func (ev *Evaluator) score(e *Call, f *Frame) (value.Value, error) {
 	}
 	sc, err := ev.Graph.TextScorer(ref.Target, fe.Name, qt.Go(), q)
 	if err != nil {
-		if _, ok := err.(*Error); !ok {
-			err = runErr(e, "unsupported", "%v", err)
-		}
-		return nil, err
+		return nil, err // the engine's error, with its code, as for fields
 	}
 	if sc == nil { // an entity the user can't read
 		return value.Null, nil
