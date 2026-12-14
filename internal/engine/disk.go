@@ -19,7 +19,8 @@ import (
 // The system store holds:
 //
 //	format       the layout version: "1", or "2" once a collection has
-//	             been stored item by item (items.go)
+//	             been stored item by item (items.go), or the elements of
+//	             one indexed
 //	next-db      the next database number
 //	db/<name>    the database's number
 //	security     users, roles, grants and keys (security.Store.Marshal)
@@ -34,7 +35,7 @@ import (
 // earlier versions can open it for as long as they can read all of it.
 const (
 	formatFirst = 1
-	formatItems = 2 // collections stored item by item
+	formatItems = 2 // collections stored item by item, indexes of their elements
 	formatLast  = formatItems
 )
 

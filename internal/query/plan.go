@@ -128,9 +128,10 @@ type answer struct {
 
 // exactKeyType returns the type of an index key whose values the key
 // encoding holds exactly and compares as the language does: a plain
-// field of a scalar type that converts nothing. Others (documents, refs
-// and IDs with two encodings, floats, decimals, any) return nil, and
-// their conditions are always checked on the rows found.
+// field of a scalar type that converts nothing, or the elements of one
+// for a key on a set or list. Others (documents, refs and IDs with two
+// encodings, floats, decimals, any) return nil, and their conditions are
+// always checked on the rows found.
 func exactKeyType(k *model.Kind, key model.IndexKey) *value.Type {
 	if k == nil || len(key.Path) > 0 {
 		return nil
@@ -139,9 +140,13 @@ func exactKeyType(k *model.Kind, key model.IndexKey) *value.Type {
 	if !ok || fd.Type == nil {
 		return nil
 	}
-	switch fd.Type.Code {
+	t := fd.Type
+	if el := k.Elements(key); el != nil {
+		t = el
+	}
+	switch t.Code {
 	case value.CodeInt, value.CodeText, value.CodeDate, value.CodeTime, value.CodeDuration, value.CodeBool:
-		return fd.Type
+		return t
 	}
 	return nil
 }
@@ -189,7 +194,7 @@ type cond struct {
 // where key reads the variable and val reads only variables bound
 // earlier.
 type fact struct {
-	op   string // = in < <= > >= prefix search
+	op   string // = in < <= > >= prefix search, or has: key contains val
 	key  lang.Expr
 	val  lang.Expr
 	cond lang.Expr
@@ -387,7 +392,14 @@ func (pc *planner) facts(v string, bound map[string]bool) []fact {
 					}
 					out = append(out, fact{op, e.Y, e.X, e})
 				}
+			case "has", "contains":
+				if usable(e.Y) {
+					out = append(out, fact{"has", e.X, e.Y, e})
+				}
 			case "in", "starts with":
+				if e.Op == "in" && usable(e.X) {
+					out = append(out, fact{"has", e.Y, e.X, e})
+				}
 				if usable(e.Y) {
 					op := e.Op
 					if op == "starts with" {
@@ -520,7 +532,7 @@ func (pc *planner) perValue(lv *level, a *engine.Access, keys int) (int, bool) {
 	est := float64(max(st.Entities, n))
 	for _, k := range a.Keys[:keys] {
 		c := st.Column(k)
-		if c == nil || c.Distinct == 0 {
+		if c == nil || c.Distinct == 0 || lv.kind.Elements(k) != nil {
 			return 0, false
 		}
 		est /= float64(c.Distinct)
@@ -662,7 +674,7 @@ func (pc *planner) paths(lv *level, facts []fact) ([]*path, error) {
 			if err != nil {
 				return nil, err
 			}
-			if frac, ok := pk.fraction(st, a); ok {
+			if frac, ok := pk.fraction(lv.kind, st, a); ok {
 				p.est = max(probeCap, int(frac*float64(max(st.Entities, n))))
 			}
 		}
@@ -719,10 +731,15 @@ func (pc *planner) ixProbe(lv *level, a *engine.Access, facts []fact, sortKey in
 			if !pc.keyExpr(f.key, lv.kv.Var, k) {
 				continue
 			}
+			// A key on a set or list holds its elements, which only a
+			// membership test asks for.
+			if (f.op == "has") != (lv.kind.Elements(k) != nil) {
+				continue
+			}
 			f := f
 			kf := &ks[i]
 			switch f.op {
-			case "=", "in":
+			case "=", "in", "has":
 				if kf.eq == nil {
 					kf.eq = &f
 				}
@@ -752,7 +769,7 @@ func (pc *planner) ixProbe(lv *level, a *engine.Access, facts []fact, sortKey in
 		stopAt = sortKey
 	}
 	for j < stopAt && ks[j].eq != nil {
-		if sortKey >= 0 && ks[j].eq.op != "=" {
+		if sortKey >= 0 && ks[j].eq.op == "in" {
 			return ixProbe{}, nil, false
 		}
 		ip.eqs = append(ip.eqs, probe{e: ks[j].eq.val, list: ks[j].eq.op == "in"})
@@ -793,6 +810,13 @@ func (pc *planner) ixProbe(lv *level, a *engine.Access, facts []fact, sortKey in
 	}
 	if next == 0 {
 		return ixProbe{}, nil, false
+	}
+	// Read past a value for a key on a set or list, the index would give
+	// an entity once for each of its elements.
+	for i, k := range a.Keys {
+		if sortKey >= 0 && i >= len(ip.eqs) && lv.kind.Elements(k) != nil {
+			return ixProbe{}, nil, false
+		}
 	}
 	// A condition is answered only if the range holds all of it: every
 	// fact made from it (between makes two) is one the range uses.
@@ -1193,8 +1217,9 @@ func (pk probeKeys) ranges() ([]keyRange, bool) {
 // fraction estimates from statistics the share of a kind's entities an
 // index lookup finds, assuming its keys are independent. ok is false
 // without statistics for every key it uses.
-func (pk probeKeys) fraction(st *engine.KindStats, a *engine.Access) (float64, bool) {
-	if st == nil {
+func (pk probeKeys) fraction(k *model.Kind, st *engine.KindStats, a *engine.Access) (float64, bool) {
+	// The statistics of a set or list count whole ones, not elements.
+	if st == nil || slices.ContainsFunc(a.Keys, func(key model.IndexKey) bool { return k.Elements(key) != nil }) {
 		return 0, false
 	}
 	frac := 1.0

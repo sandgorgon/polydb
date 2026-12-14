@@ -421,6 +421,7 @@ func (e *Edit) DefineIndex(ix model.Index) (value.ID, error) {
 }
 
 func (e *Edit) checkIndexFields(ix *model.Index, k *model.Kind) error {
+	elements := "" // the field whose elements are indexed
 	for _, key := range ix.Keys {
 		fd, ok := k.Field(key.Field)
 		if !ok {
@@ -431,6 +432,16 @@ func (e *Edit) checkIndexFields(ix *model.Index, k *model.Kind) error {
 			return fmt.Errorf("index %s: field %s is not a doc, so it has no path", ix.Name, key.Field)
 		case ix.Text && fd.Type.Code != value.CodeText:
 			return fmt.Errorf("index %s: a text index needs a text field, and %s is %s", ix.Name, key.Field, fd.Type)
+		case len(key.Path) == 0 && !ix.Text && k.Elements(key) != nil:
+			switch t := k.Elements(key); {
+			case ix.Unique:
+				return fmt.Errorf("index %s: a unique index can't hold the elements of %s, a %s", ix.Name, key.Field, fd.Type)
+			case !t.Scalar():
+				return fmt.Errorf("index %s: field %s is %s, and only elements of a simple type can be indexed", ix.Name, key.Field, fd.Type)
+			case elements != "":
+				return fmt.Errorf("index %s: only one of its fields can be a set or list, not both %s and %s", ix.Name, elements, key.Field)
+			}
+			elements = key.Field
 		case len(key.Path) == 0 && !ix.Text && !fd.Type.Keyable():
 			return fmt.Errorf("index %s: field %s has type %s, which can't be indexed", ix.Name, key.Field, fd.Type)
 		}

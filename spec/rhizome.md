@@ -346,9 +346,11 @@ define index order_lookup on Order(customer, placed);     // multi-field
 define unique index sku on Product(sku);
 define text index person_bio on Person(bio);              // full-text
 define index cfg_port on Server(config->server->port);    // inside a doc
+define index person_tags on Person(tags);                // each element of a set or list
 drop index person_age;
 ```
 - Indexes are built in the background. `show indexes` reports their progress.
+- **Sets and lists.** An index on a field of type `set<T>` or `list<T>`, where T is a simple type (no collection, document, media, union or `any`), holds an entry for each different element. It answers membership conditions: `x in p.tags`, `p.tags has x` and `p.tags contains x`, also in a join (`q in p.friends`), but not comparisons of the whole set, `not in`, or a sort by it. One field of a multi-field index may be a set or list (`on Person(tags, age)`), and it can't be in a `unique` index. Maps and queues can't be indexed. An entity with an empty set isn't in the index.
 - Relation adjacency (out and in, by type) is always indexed and doesn't need defining.
 
 ---

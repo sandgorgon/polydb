@@ -8,13 +8,14 @@ of release may change is in [compatibility](docs/compatibility.md).
 ### Upgrading
 
 This version reads data directories, backups and exports from every
-earlier 1.x as they are. One change to how data is stored: queues, sets
+earlier 1.x as they are. Two changes to how data is stored: queues, sets
 and maps of more than 1,000 items (or 64 KiB) are now stored item by
-item. The first time one is written, the data directory moves to
+item, and set and list fields can be indexed. The first time either is
+written, the data directory moves to
 format 2, which earlier versions refuse to open (`… holds data in format
 2, which this version doesn't read`), and so do backups made from then
 on. So take a backup before upgrading if you might go back. Without such
-a collection, nothing changes and earlier versions still open the
+a collection or index, nothing changes and earlier versions still open the
 directory. Text indexes are as in 1.1.
 
 ### Added
@@ -24,6 +25,9 @@ directory. Text indexes are as in 1.1.
   $name }`. Add `update set …` to say what changes, or `keep` to leave an
   existing one alone. An upsert that changes nothing writes nothing.
 - **`create` and `upsert` as a pipeline's last step**, once per row.
+- **Indexes on sets and lists**: `define index person_tags on
+  Person(tags)` answers `"vip" in p.tags`, `has` and `contains`, also
+  together with another field (`on Person(tags, age)`) and in joins.
 - **Shortest paths and reachability.** `follow shortest p ~knows*~> f`
   reaches each node once, nearest first, by a shortest path, instead of
   giving a row for every path; `follow shortest path r = …` binds the

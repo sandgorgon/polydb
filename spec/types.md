@@ -446,9 +446,9 @@ Used by exports (rhizome.md §4). It is exact: reading it back gives the value t
 - **Layout:** each item has its own key: in push order for a fifo, lifo or ring queue, by priority and then push order for a priority queue, and by key encoding (§12.2) for a set's elements and a map's keys. The field's record holds the collection's type, its number of items and their size.
 - **Changes that touch only their own items:** `push`, `pop`, `m[key] = v` (and the other assignment operators on an entry), `s ++= {…}`, `m ++= {…}` and `--=`. Assigning a whole set or map compares it with the stored one and writes the entries that differ; assigning a whole queue writes it anew. Other fields of the entity change without reading the collection.
 - **Reads that touch only their own items**, when the collection is written directly as a field (`p.jobs`): `len`, `peek`, `m[key]`, `in`, `not in`, `has` and `contains` (for sets and maps). Everything else reads the whole collection, which for a large one takes several times as long as from a single record.
-- **What still costs the whole collection on each change:** a `check` that mentions the field reads it; a field with history stores every version whole; and setting elements of a collection of `ref<Kind>` checks every target.
+- **What still costs the whole collection on each change:** a `check` that mentions the field, or an index on it (rhizome.md §5.4), reads it; a field with history stores every version whole; and setting elements of a collection of `ref<Kind>` checks every target.
 - **Conflicts** are as for a small collection: two transactions that change the same one conflict, whichever items they change.
-- **Compatibility:** the first collection stored this way moves the data directory, and backups made from then on, to format 2, which versions before this one refuse. Collections already stored whole move when they next change.
+- **Compatibility:** the first collection stored this way moves the data directory, and backups made from then on, to format 2, which versions before this one refuse. So does the first index on a set or list, which those versions wouldn't keep up to date. Collections already stored whole move when they next change.
 
 ---
 

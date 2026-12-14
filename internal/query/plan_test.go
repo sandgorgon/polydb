@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,6 +38,11 @@ define index person_friend on Person(friend);
 define index cfg_port on Person(cfg->port);
 define text index person_bio on Person(bio);
 define index pet_owner on Pet(owner);
+define index person_tags on Person(tags);
+define index city_nums on Person(city, nums);
+define index nums_age on Person(nums, age);
+define index person_pals on Person(pals);
+define index person_rates on Person(rates);
 `
 
 func planData(t *testing.T, n int, seed uint64, opts ...dataOpts) *session {
@@ -67,6 +73,10 @@ define kind Person {
   cfg    : doc<json>?
   misc   : any
   friend : ref<Person>?
+  tags   : set<text>?
+  nums   : list<int?> default []
+  pals   : set<ref<Person>> default {}
+  rates  : set<float> default {}
 };
 define kind Pet { name: text, owner: ref<Person> };
 `)
@@ -116,6 +126,22 @@ define kind Pet { name: text, owner: ref<Person> };
 		if i > 0 && rng.IntN(2) == 0 {
 			fs = append(fs, fmt.Sprintf("friend: @p%d", rng.IntN(i)))
 		}
+		if rng.IntN(4) > 0 {
+			var ts []string
+			for range rng.IntN(4) {
+				ts = append(ts, fmt.Sprintf("%q", words[rng.IntN(len(words))]))
+			}
+			fs = append(fs, "tags: "+setOf(ts))
+		}
+		if rng.IntN(2) == 0 {
+			fs = append(fs, fmt.Sprintf("nums: [%d, %d, null, %d]", rng.IntN(5), rng.IntN(5), rng.IntN(60)))
+		}
+		if i > 1 && rng.IntN(2) == 0 {
+			fs = append(fs, fmt.Sprintf("pals: {@p%d, @p%d}", rng.IntN(i), i-1))
+		}
+		if rng.IntN(2) == 0 {
+			fs = append(fs, fmt.Sprintf("rates: {%d.5, %d.0}", rng.IntN(5), rng.IntN(5)))
+		}
 		s.run(fmt.Sprintf("create Person @p%d { %s };", i, strings.Join(fs, ", ")))
 		if rng.IntN(3) == 0 {
 			s.run(fmt.Sprintf("create Pet { name: \"pet%d\", owner: @p%d };", i, rng.IntN(i+1)))
@@ -124,7 +150,13 @@ define kind Pet { name: text, owner: ref<Person> };
 	// Some changes after indexing.
 	for range n / 10 {
 		i := rng.IntN(n)
-		switch rng.IntN(3) {
+		switch rng.IntN(6) {
+		case 3:
+			s.run(fmt.Sprintf("update @p%d set tags = {\"alps\", \"x\"}, nums ++= [3, 3];", i))
+		case 4:
+			s.run(fmt.Sprintf("update @p%d unset tags;", i))
+		case 5:
+			s.run(fmt.Sprintf("update @p%d set pals = {}, rates ++= {1.5};", i))
 		case 0:
 			s.run(fmt.Sprintf("update @p%d set age = %d;", i, rng.IntN(60)))
 		case 1:
@@ -241,6 +273,12 @@ func TestPlannerMatchesScanOnDisk(t *testing.T) {
 	plannerMatchesScan(t, s, n, 5, 400, false)
 }
 
+// setOf writes a set of elements, without repeats.
+func setOf(elems []string) string {
+	slices.Sort(elems)
+	return "{" + strings.Join(slices.Compact(elems), ", ") + "}"
+}
+
 func plannerMatchesScan(t *testing.T, s *session, n int, seed uint64, queries int, selfJoins bool) {
 	rng := rand.New(rand.NewPCG(3, 4+seed))
 	pick := func(xs ...string) string { return xs[rng.IntN(len(xs))] }
@@ -269,6 +307,18 @@ func plannerMatchesScan(t *testing.T, s *session, n int, seed uint64, queries in
 			func() string { return fmt.Sprintf("%s in [@p%d, @p%d]", p, rng.IntN(n), rng.IntN(n)) },
 			func() string { return fmt.Sprintf("%s.friend = @p%d", p, rng.IntN(n)) },
 			func() string { return fmt.Sprintf("%s.age / 0 > 1", p) },
+			func() string { return fmt.Sprintf("%q in %s.tags", pick("alpha", "alps", "x", "zz"), p) },
+			func() string {
+				return fmt.Sprintf("%s.tags %s %q", p, pick("has", "contains"), pick("alpha", "beta", "x"))
+			},
+			func() string { return fmt.Sprintf("%q not in %s.tags", pick("alpha", "alps"), p) },
+			func() string { return fmt.Sprintf("%s.tags = {\"alpha\"}", p) },
+			func() string {
+				return fmt.Sprintf("%s in %s.nums", pick("0", "1", "3", "3.0", "2.5", "null", "\"x\"", "17"), p)
+			},
+			func() string { return fmt.Sprintf("%s.nums has %s.age", p, p) },
+			func() string { return fmt.Sprintf("%s in %s.rates", pick("1.5", "2", "2.0", "9"), p) },
+			func() string { return fmt.Sprintf("%s.pals has @p%d", p, rng.IntN(n)) },
 			func() string { return fmt.Sprintf("not %s.age = %s", p, num()) },
 			func() string { return fmt.Sprintf("(%s.age = %s or %s.city = \"Oslo\")", p, num(), p) },
 		}
@@ -280,6 +330,9 @@ func plannerMatchesScan(t *testing.T, s *session, n int, seed uint64, queries in
 				func() string { return fmt.Sprintf("%s.age < %s.age", q, p) },
 				func() string { return fmt.Sprintf("%s.city = %s.city", p, q) },
 				func() string { return fmt.Sprintf("%s.owner = %s", q, p) },
+				func() string { return fmt.Sprintf("%s in %s.pals", q, p) },
+				func() string { return fmt.Sprintf("%s in %s.pals", p, q) },
+				func() string { return fmt.Sprintf("%s.name in %s.tags", q, p) },
 			)
 		}
 		return forms[rng.IntN(len(forms))]()
@@ -304,7 +357,7 @@ func plannerMatchesScan(t *testing.T, s *session, n int, seed uint64, queries in
 		case 0, 1:
 			q = "find Person p" + where("p", "") + " | show p.email, p.age"
 		case 2:
-			key := pick("p.age", "p.age desc", "p.email", "p.email desc", "p.name", "p.cfg->port desc", "p.misc")
+			key := pick("p.age", "p.age desc", "p.email", "p.email desc", "p.name", "p.cfg->port desc", "p.misc", "p.nums", "p.nums desc")
 			q = "find Person p" + where("p", "") + " | sort " + key + pick("", ", p.name") +
 				pick("", " | skip 3") + fmt.Sprintf(" | limit %d", rng.IntN(8)) + " | show p.email, p.age"
 		case 3:

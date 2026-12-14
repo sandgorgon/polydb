@@ -215,13 +215,24 @@ func UnionOf(alts ...*Type) *Type { return &Type{Code: CodeUnion, Alts: alts} }
 // Nullable reports whether t accepts null.
 func (t *Type) Nullable() bool { return t.Optional || t.Code == CodeAny || t.Code == CodeNull }
 
-// Keyable reports whether values of t may be set elements or map keys
-// (spec/types.md §7).
-func (t *Type) Keyable() bool {
+// Scalar reports whether t is one plain value that can be ordered: not
+// a media, structured, collection or composite type, nor a union or any.
+func (t *Type) Scalar() bool {
 	switch t.Code {
 	case CodeBool, CodeInt, CodeBigInt, CodeFloat, CodeDecimal, CodeText, CodeBytes,
 		CodeTime, CodeDate, CodeDuration, CodeID, CodeRef:
 		return true
+	}
+	return false
+}
+
+// Keyable reports whether values of t may be set elements or map keys
+// (spec/types.md §7).
+func (t *Type) Keyable() bool {
+	if t.Scalar() {
+		return true
+	}
+	switch t.Code {
 	case CodePair:
 		return t.Key.Keyable() && t.Elem.Keyable()
 	case CodeArray:

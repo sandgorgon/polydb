@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"slices"
+
 	"github.com/sandgorgon/polydb/internal/blob"
+	"github.com/sandgorgon/polydb/internal/catalog"
 	"time"
 
 	"github.com/sandgorgon/polydb/internal/fulltext"
@@ -33,8 +36,9 @@ const (
 )
 
 // indexEntries returns an entity's entries in a non-unique index, with
-// their values: for a value index at most one, none when a key is absent
-// or null, a path finds nothing, or a value can't be a key; for a text
+// their values: for a value index one, or one per element when a key is a
+// set or list, and none when a key is absent, null or empty, a path finds
+// nothing, or a value can't be a key; for a text
 // index one per word per field, holding the word's positions, and when
 // it is scored one per field holding the text's length in words.
 func (tx *Tx) indexEntries(ix *model.Index, id value.ID, fields map[string]*model.Field) (map[string][]byte, error) {
@@ -67,18 +71,71 @@ func (tx *Tx) indexEntries(ix *model.Index, id value.ID, fields map[string]*mode
 		}
 		return out, nil
 	}
-	var vals []byte
+	// Each combination of the keys' values is an entry. Only one key can
+	// have several.
+	vals := [][]byte{nil}
 	for _, k := range ix.Keys {
 		v, ok := tx.columnValue(k, fields)
 		if !ok || value.IsNull(v) {
 			return nil, nil
 		}
-		var err error
-		if vals, ok, err = valueKey(vals, v); !ok || err != nil {
-			return nil, err
+		vs := []value.Value{v}
+		switch c := v.(type) {
+		case value.Set:
+			vs = c.Values()
+		case value.List:
+			vs = c.Values()
+		case keys.Items:
+			return nil, errorf(CodeInternal, "index %s: %s isn't loaded", ix.Name, k.Field)
+		}
+		var next [][]byte
+		for _, v := range vs {
+			for _, prefix := range vals {
+				key, ok, err := valueKey(slices.Clip(prefix), v)
+				if err != nil {
+					return nil, err
+				}
+				if ok && !value.IsNull(v) {
+					next = append(next, key)
+				}
+			}
+		}
+		vals = next
+	}
+	out := make(map[string][]byte, len(vals))
+	for _, v := range vals {
+		out[string(keys.IndexEntry(ix.ID, v, id))] = nil
+	}
+	return out, nil
+}
+
+// holdsElements reports whether an index of cat holds the elements of a
+// set or list. Versions before format 2 would write such an index wrong.
+func holdsElements(cat *catalog.Catalog) bool {
+	for _, k := range cat.Kinds() {
+		for _, ix := range cat.IndexesOn(k.ID) {
+			if slices.ContainsFunc(ix.Keys, func(key model.IndexKey) bool { return !ix.Text && k.Elements(key) != nil }) {
+				return true
+			}
 		}
 	}
-	return map[string][]byte{string(keys.IndexEntry(ix.ID, vals, id)): nil}, nil
+	return false
+}
+
+// elementsIndexed reports whether an index holds the elements of st's
+// field name, so that saving needs the whole collection.
+func (tx *Tx) elementsIndexed(st *entState, name string) bool {
+	for _, k := range []*model.Kind{st.kind, st.origKind} {
+		if k == nil || k.Elements(model.IndexKey{Field: name}) == nil {
+			continue
+		}
+		for _, ix := range tx.Catalog().IndexesOn(k.ID) {
+			if slices.ContainsFunc(ix.Keys, func(key model.IndexKey) bool { return key.Field == name }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // writeText writes a text value to tk, a lazy one a piece at a time.
@@ -130,7 +187,11 @@ func (tx *Tx) buildIndex(ix *model.Index) error {
 
 // indexEntity writes one entity's entry in an index.
 func (tx *Tx) indexEntity(ix *model.Index, id value.ID) error {
-	st, err := tx.loadForUpdate(id) // collections have no index entries
+	load := tx.loadForUpdate
+	if k, ok := tx.Catalog().KindByID(ix.Kind); ok && slices.ContainsFunc(ix.Keys, func(key model.IndexKey) bool { return k.Elements(key) != nil }) {
+		load = tx.loadEntity // whole: it indexes a collection's elements
+	}
+	st, err := load(id)
 	if err != nil {
 		return err
 	}

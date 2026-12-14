@@ -251,6 +251,23 @@ type IndexKey struct {
 	Path  []PathStep
 }
 
+// Elements returns the type of the elements an index key on a set or
+// list field holds: such a key gives an index an entry for each of them.
+// It returns nil for any other key.
+func (k *Kind) Elements(key IndexKey) *value.Type {
+	if len(key.Path) > 0 {
+		return nil
+	}
+	fd, ok := k.Field(key.Field)
+	if !ok || fd.Type == nil {
+		return nil
+	}
+	if t := value.Required(fd.Type); t.Code == value.CodeSet || t.Code == value.CodeList {
+		return value.Required(t.Elem)
+	}
+	return nil
+}
+
 // PathStep is one constant "->" step inside a document (spec/rhizome.md
 // §8.6).
 type PathStep struct {

@@ -15,7 +15,14 @@ import (
 // Queues, sets and maps stored item by item behave exactly as whole ones:
 // random statements give the same results and errors on an engine that
 // stores almost every collection by item and one that stores none so.
-func TestItemsMatchWhole(t *testing.T) {
+func TestItemsMatchWhole(t *testing.T) { itemsMatchWhole(t, "") }
+
+// The same with indexes on the elements of collections.
+func TestItemsMatchWholeIndexed(t *testing.T) {
+	itemsMatchWhole(t, `; define index ks on K(s); define index krs on K(rs, name); define index kls on K(ls)`)
+}
+
+func itemsMatchWhole(t *testing.T, indexes string) {
 	ctx := context.Background()
 	setup := `create database d; use d;
 		define kind K {
@@ -37,7 +44,7 @@ func TestItemsMatchWhole(t *testing.T) {
 		t.Cleanup(func() { eng.Close() })
 		ss[i] = New(eng, security.AdminUser)
 		t.Cleanup(ss[i].Close)
-		if _, err := ss[i].Exec(ctx, setup, nil); err != nil {
+		if _, err := ss[i].Exec(ctx, strings.TrimSuffix(setup, ";")+indexes, nil); err != nil {
 			t.Fatal(err)
 		}
 		dbs[i], _ = eng.Database("d")

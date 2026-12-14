@@ -208,7 +208,7 @@ func (tx *Tx) readNeeded(st *entState) error {
 		if _, ok := f.Value.(keys.Items); !ok {
 			continue
 		}
-		if needWhole(st, name) || st.orig[name] != f && keepsHistory(st, f) {
+		if needWhole(st, name) || st.orig[name] != f && keepsHistory(st, f) || tx.elementsIndexed(st, name) {
 			v, err := tx.whole(f.Value)
 			if err != nil {
 				return err
@@ -217,8 +217,10 @@ func (tx *Tx) readNeeded(st *entState) error {
 		}
 	}
 	for name, old := range st.orig {
-		// History compares the value before a change with the new one.
-		if f, ok := st.fields[name]; ok && f != old && keepsHistory(st, f) {
+		// History compares the value before a change with the new one, and
+		// an index its entries.
+		f, ok := st.fields[name]
+		if ok && f != old && keepsHistory(st, f) || f != old && tx.elementsIndexed(st, name) {
 			v, err := tx.whole(old.Value)
 			if err != nil {
 				return err
@@ -461,7 +463,7 @@ func (e *ItemEdit) pop(n int) ([]value.Value, error) {
 // leaves st to be saved.
 func (tx *Tx) editItems(st *entState, f *model.Field, typ *value.Type, fn func(*ItemEdit) error) error {
 	it := f.Value.(keys.Items)
-	whole := needWhole(st, f.Name) || keepsHistory(st, f)
+	whole := needWhole(st, f.Name) || keepsHistory(st, f) || tx.elementsIndexed(st, f.Name)
 	if whole {
 		// The value before the change, while the items still make it.
 		v, err := tx.whole(it)

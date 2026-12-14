@@ -176,7 +176,8 @@ define index product_price on Product(price);
 define text index product_name on Product(name);
 ```
 
-`unique` fields get an index automatically. A **text index** makes word
+An index on a set or list field holds each of its elements, so it answers
+`"sale" in p.tags`. `unique` fields get an index automatically. A **text index** makes word
 search (`search(p.name, "blue shirt")`) fast. `explain` before a query
 shows whether it will use an index.
 

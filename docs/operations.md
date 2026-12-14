@@ -292,8 +292,8 @@ after upgrading isn't promised; restore from your backups if needed.
 
 Going back stops being possible once a database holds something the
 older version can't read. Since the version after 1.1, that includes any
-queue, set or map of more than 1,000 items or 64 KiB: the first one
-written moves the data directory, and backups made from then on, to
+queue, set or map of more than 1,000 items or 64 KiB, and any index on a
+set or list field: the first one written moves the data directory, and backups made from then on, to
 format 2. Version 1.1 then refuses them with `… in format 2, which this
 version doesn't read`. Only a backup made before the upgrade, or an
 export, brings the data back to 1.1.

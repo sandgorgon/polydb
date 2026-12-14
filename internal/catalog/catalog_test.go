@@ -215,8 +215,8 @@ func TestDefinitionErrors(t *testing.T) {
 			_, err := e.DefineIndex(model.Index{Name: "i", Kind: person, Keys: []model.IndexKey{{Field: "age"}}})
 			return err
 		},
-		"can't be indexed": func() error {
-			_, err := e.DefineIndex(model.Index{Name: "i", Kind: person, Keys: []model.IndexKey{{Field: "tags"}}})
+		"can't hold the elements of tags": func() error {
+			_, err := e.DefineIndex(model.Index{Name: "i", Kind: person, Unique: true, Keys: []model.IndexKey{{Field: "tags"}}})
 			return err
 		},
 		"not a doc": func() error {

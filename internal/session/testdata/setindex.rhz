@@ -1,0 +1,68 @@
+// Indexes on sets and lists (spec/rhizome.md §5.4).
+
+define kind Person {
+  name    : text
+  sector  : set<text> default {}
+  states  : set<text>?
+  scores  : list<int?> default []
+  age     : int?
+  friends : set<ref<Person>> default {}
+  langs   : map<text, int> default {}
+  topics  : list<any> default []
+  q       : queue.fifo<int>
+};
+create Person @a { name: "Ann", sector: {"academia", "pharma"}, states: {"MA", "NY"}, scores: [3, 3, null, 5], age: 40 };
+create Person @b { name: "Bo", sector: {"pharma"}, states: {"NY"}, scores: [5], age: 30, friends: {@a} };
+create Person @c { name: "Cy" };
+
+define index by_sector on Person(sector);
+define index by_state_age on Person(states, age);
+define index by_score on Person(scores);
+define index by_friend on Person(friends);
+
+explain find Person p | where "pharma" in p.sector;
+// => "find" | "p: index by_sector for \"pharma\" in p.sector, exact" | 2
+// => "where" | "where \"pharma\" in p.sector (checked at the source)" | null
+find Person p | where "pharma" in p.sector | sort p.name | show p.name;
+// => "Ann"
+// => "Bo"
+find Person p | where p.sector has "academia" | show p.name;
+// => "Ann"
+find Person p | where p.sector contains "none" | show p.name;
+// (no rows)
+find Person p | where "NY" in p.states and p.age > 35 | show p.name;
+// => "Ann"
+find Person p | where "NY" in p.states | sort p.age | limit 1 | show p.name;
+// => "Bo"
+// An element that occurs twice finds its entity once.
+find Person p | where 3 in p.scores | show p.name;
+// => "Ann"
+find Person p | where p.friends has @a | show p.name;
+// => "Bo"
+find Person p, Person q | where q in p.friends | show p.name, q.name;
+// => "Bo" | "Ann"
+// What an index can't answer is still right.
+find Person p | where null in p.scores | show p.name;
+// => "Ann"
+find Person p | where "pharma" not in p.sector | show p.name;
+// => "Cy"
+
+update @a set sector --= {"pharma"};
+update @c set sector ++= {"pharma", "biotech"}, states = {"CA"}, age = 1;
+find Person p | where "pharma" in p.sector | sort p.name | show p.name;
+// => "Bo"
+// => "Cy"
+delete @b;
+find Person p | where "pharma" in p.sector | show p.name;
+// => "Cy"
+
+define unique index no1 on Person(sector);
+// error constraint: index no1: a unique index can't hold the elements of sector, a set<text>
+define index no2 on Person(sector, states);
+// error constraint: index no2: only one of its fields can be a set or list, not both sector and states
+define index no3 on Person(langs);
+// error constraint: index no3: field langs has type map<text, int>, which can't be indexed
+define index no4 on Person(q);
+// error constraint: index no4: field q has type queue.fifo<int>, which can't be indexed
+define index no5 on Person(topics);
+// error constraint: index no5: field topics is list<any>, and only elements of a simple type can be indexed
