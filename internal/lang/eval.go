@@ -72,6 +72,11 @@ type Evaluator struct {
 	// values (value.Lazy) counts against; nil means no limit.
 	Budget *Budget
 
+	// Sub runs the queries in expressions, and Outer holds, while one
+	// runs, the variables it reads of the queries around it.
+	Sub   SubRunner
+	Outer Row
+
 	loaded   map[value.BlobRef]value.Value // lazy values loaded so far
 	prefixes map[value.BlobRef][]byte      // starts of lazy values (Order)
 
@@ -156,8 +161,13 @@ func (ev *Evaluator) eval(e Expr, f *Frame) (value.Value, error) {
 	if v, ok := ev.Info.Consts[e]; ok {
 		return v, nil
 	}
-	if r, ok := ev.Info.Refs[e]; ok && r.Kind == RefColumn {
-		return rowGet(f, r.Name), nil
+	if r, ok := ev.Info.Refs[e]; ok {
+		switch r.Kind {
+		case RefColumn:
+			return rowGet(f, r.Name), nil
+		case RefOuter:
+			return orNull(ev.Outer[r.Name]), nil
+		}
 	}
 	switch e := e.(type) {
 	case *Lit:
@@ -253,6 +263,11 @@ func (ev *Evaluator) eval(e Expr, f *Frame) (value.Value, error) {
 	case *Exists:
 		_, ok, err := ev.present(e.X, f)
 		return value.Bool(ok), err
+	case *Subquery:
+		if ev.Sub == nil {
+			return nil, runErr(e, "unsupported", "a query can't be used here")
+		}
+		return ev.Sub.Value(e, f)
 	case *ListLit:
 		vs, err := ev.evalAll(e.Elems, f)
 		if err != nil {

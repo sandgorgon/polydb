@@ -29,7 +29,7 @@ find Person p | where "pharma" in p.sector | sort p.name | show p.name;
 find Person p | where p.sector has "academia" | show p.name;
 // => "Ann"
 find Person p | where p.sector contains "none" | show p.name;
-// (no rows)
+// => (none)
 find Person p | where "NY" in p.states and p.age > 35 | show p.name;
 // => "Ann"
 find Person p | where "NY" in p.states | sort p.age | limit 1 | show p.name;

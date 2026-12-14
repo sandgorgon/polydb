@@ -269,6 +269,9 @@ func (x *executor) planSource(pl *lang.Pipeline) (*plan, error) {
 		}
 		p.levels[i].conds = append(p.levels[i].conds, c.e)
 	}
+	for _, lv := range p.levels { // a query inside a condition costs most
+		slices.SortStableFunc(lv.conds, func(a, b lang.Expr) int { return hasSub(a) - hasSub(b) })
+	}
 	if len(p.levels) == 1 {
 		if err := pc.rankN(p); err != nil {
 			return nil, err
@@ -280,6 +283,18 @@ func (x *executor) planSource(pl *lang.Pipeline) (*plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// hasSub returns 1 if a condition runs a query, otherwise 0.
+func hasSub(e lang.Expr) int {
+	n := 0
+	lang.Walk(e, func(e lang.Expr) bool {
+		if _, ok := e.(*lang.Subquery); ok {
+			n = 1
+		}
+		return n == 0
+	})
+	return n
 }
 
 // conjuncts splits a condition into the parts joined by and.
@@ -296,7 +311,20 @@ func (pc *planner) deps(e lang.Expr) []string {
 	var vars []string
 	all := false
 	lang.Walk(e, func(x lang.Expr) bool {
+		if pc.x.info.Refs[x].Kind == lang.RefOuter {
+			return false // a constant while this query runs
+		}
 		switch x := x.(type) {
+		case *lang.Subquery:
+			for _, n := range pc.x.info.Subs[x].Outer {
+				if !pc.isSourceVar(n) {
+					if _, ok := pc.x.ev.Outer[n]; !ok {
+						all = true
+					}
+				} else if !slices.Contains(vars, n) {
+					vars = append(vars, n)
+				}
+			}
 		case *lang.NameRef:
 			r := pc.x.info.Refs[x]
 			if r.Kind != lang.RefVar || !pc.isSourceVar(r.Name) {

@@ -28,6 +28,11 @@ directory. Text indexes are as in 1.1.
 - **Indexes on sets and lists**: `define index person_tags on
   Person(tags)` answers `"vip" in p.tags`, `has` and `contains`, also
   together with another field (`on Person(tags, age)`) and in joins.
+- **Queries inside expressions.** "Has no match" is now direct: `where
+  not exists(p ~wrote~> Paper x where x.year > 2020)`. `exists(find …)`
+  tests any query, `(find … | show avg(q.age))` is its value, and
+  `p.city in (find …)` looks in its results. They can read the variables
+  of the query around them.
 - **Shortest paths and reachability.** `follow shortest p ~knows*~> f`
   reaches each node once, nearest first, by a shortest path, instead of
   giving a row for every path; `follow shortest path r = …` binds the

@@ -74,3 +74,22 @@ func (b *Budget) Release(n int64) {
 		b.reserved -= n
 	}
 }
+
+// Nest sets the rows held now aside, for a query run inside an expression
+// that holds its own, until Unnest is called with what it returned.
+func (b *Budget) Nest() int64 {
+	if b == nil {
+		return 0
+	}
+	n := b.held
+	b.reserved += n
+	b.held = 0
+	return n
+}
+
+func (b *Budget) Unnest(n int64) {
+	if b != nil {
+		b.reserved -= n
+		b.held = n
+	}
+}

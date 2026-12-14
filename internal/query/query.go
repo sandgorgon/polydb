@@ -171,7 +171,7 @@ func newExecutor(ctx *Context, info *lang.Info) *executor {
 	x.graph = &graph{tx: ctx.Tx, ents: map[value.ID]*engine.Entity{}, hidden: map[value.ID]bool{}, access: ctx.Access}
 	x.budget = lang.NewBudget(ctx.Settings.MaxMemory)
 	x.ev = &lang.Evaluator{Info: info, Graph: x.graph, Params: ctx.Params, LookupHandle: x.handleValue, Now: x.now,
-		Budget: x.budget}
+		Budget: x.budget, Sub: x}
 	ctx.Tx.SetMaxMemory(ctx.Settings.MaxMemory) // for checks and defaults
 	return x
 }
@@ -232,6 +232,8 @@ type executor struct {
 	bound  int64        // rows bound since the last stage's count
 	// passing is set while rows are used one at a time, not kept.
 	passing bool
+
+	subs map[*lang.Subquery]*subResult // queries in expressions that run once
 
 	ends []*nodeEnd // what follow and match patterns reached
 }

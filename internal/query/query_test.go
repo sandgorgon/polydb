@@ -395,6 +395,10 @@ func FuzzExec(f *testing.F) {
 		`find Person p | match p ~knows~> q <~knows~ r | show p, q, r`,
 		`find Person p | show p.name | union (find Company c | show c.name) | sort p.name`,
 		`define kind K { a: int default 1 check a > 0 }`,
+		`find Person p | where not exists(p ~knows~> Person q where q.age > p.age) | show p.name, (find p as a | follow a ~knows~> f | show count())`,
+		`find Person p | group by p.age as a | show a, (find Person q | where q.age = a | show collect(q.name))`,
+		`find Person p | where p in (find Person q | show q) and (find Person r | show max(r.age)) > p.age | show p.name`,
+		`upsert Person on email { email: "ann@x.io", name: (find Person q | show max(q.name)) } update set age += 1`,
 	} {
 		f.Add(src)
 	}

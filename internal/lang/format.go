@@ -922,6 +922,21 @@ func (f *formatter) expr(e Expr, min int) {
 	case *Exists:
 		f.w("exists")
 		f.args([]Expr{e.X})
+	case *Subquery:
+		if e.Exists {
+			f.w("exists")
+		}
+		f.w("(")
+		if e.Pattern {
+			f.pattern(e.Query.Steps[0].(*Follow).Pattern)
+			if len(e.Query.Steps) > 1 {
+				f.w(" ")
+				f.step(e.Query.Steps[1])
+			}
+		} else {
+			f.pipeline(e.Query)
+		}
+		f.w(")")
 	case *Cast:
 		f.w("cast(")
 		f.expr(e.X, 0)

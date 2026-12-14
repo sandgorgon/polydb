@@ -681,6 +681,31 @@ A planner chooses how a `find` over kinds finds its rows. Plans change speed, ne
   - Text indexes defined before 1.1 don't store text lengths: `search()` uses them as before, and `score()` asks for `rebuild index name` once, which stores them.
 
 
+### 8.8 Queries inside expressions
+
+A query can be part of an expression and read the variables of the query around it:
+
+```
+find Person p | where not exists(p ~wrote~> Paper x where x.year > 2020) | show p.name;
+find Person p | where exists(find Task t | where t.owner = p and t.late) | show p.name;
+find Person p | where p.age > (find Person q | where q.city = p.city | show avg(q.age)) | show p.name;
+find Person p | where p.city in (find Office o | show o.city) | show p.name;
+find Person p | show p.name, (find p as a | follow a ~wrote~> x | show count()) as papers;
+```
+
+| Form | Gives |
+|---|---|
+| `exists(pattern)`, `exists(pattern where cond)` | whether the pattern (§7.2) matches at least once. Names already bound are fixed, others match anything. `exists(x)` with a plain expression is the function of §8.3 |
+| `exists(find …)` | whether the query has a row |
+| `(find …)` | the query's value: it must have one column. Without rows it is null, and more than one row is a `constraint` error (end it with `limit 1` or an aggregate, such as `collect(…)` for a list) |
+| `x in (find …)`, `not in`, `(find …) has x`, `find K v in (find …)` | the query's column as a collection |
+
+- **Where:** in any expression of a query or data statement. Not in `skip`, `limit`, `as of`, defaults, checks and settings, which take constants or read one entity.
+- **What it can do:** read. It can't change data or bind handles. It needs the same permissions as any query, and counts against the statement's time and memory limits. Inside an `as of` query it reads the same past, unless it has an `as of` of its own.
+- **Names** it binds must differ from those bound around it. `find p as x` starts from the outer variable p (no rows if p is null). After a `group by` or `show`, only the group names or columns can be read.
+- **How often it runs:** one that reads nothing from outside runs once per statement, when its value is first needed. One that does runs each time its expression is evaluated, stopping at the first row for `exists`. So make it quick to answer: a pattern from a bound variable is, and so is a condition on an indexed field (`t.owner = p` with an index on `owner`). Without one, every run reads the whole kind. Conditions without a query are checked first. `explain` shows how often each query runs.
+- A pattern in `exists` is matched from its first node, or from its last when only that one is bound. With neither bound, it starts at every entity of the first node's kind.
+
 ---
 
 ## 9. Transactions
@@ -981,7 +1006,7 @@ field_ref      = target "." ident ;
 (* ----- Queries ----- *)
 pipeline       = "find" source [ "as" "of" expr ] { "|" step } ;
 source         = kind_var { "," kind_var } [ "in" expr ]
-               | ( handle | id_lit | param ) "as" ident ;
+               | ( handle | id_lit | param | ident ) "as" ident ;   (* ident: in a query inside an expression *)
 kind_var       = [ ident ] ident ;                      (* [Kind] variable *)
 
 step           = "where" expr
@@ -1073,6 +1098,8 @@ primary        = literal
                | "if" "(" expr "," expr "," expr ")"
                | "cast" "(" expr "as" type ")"
                | "exists" "(" expr ")"
+               | "exists" "(" ( pipeline | pattern [ "where" expr ] ) ")"
+               | "(" pipeline ")"
                | "(" expr ")"
                | list_lit | brace_lit ;
 

@@ -60,6 +60,11 @@ func (c *checker) expr(e Expr, sc *scope) (Static, error) {
 			}
 		}
 	}
+	if c.outer != nil {
+		if t, ok := c.outerColumn(e, sc); ok {
+			return t, nil
+		}
+	}
 	t, err := c.expr1(e, sc)
 	if err != nil {
 		return t, err
@@ -197,6 +202,8 @@ func (c *checker) expr1(e Expr, sc *scope) (Static, error) {
 	case *Exists:
 		_, err := c.expr(e.X, sc)
 		return stBool, err
+	case *Subquery:
+		return c.subquery(e, sc, false)
 	case *ListLit:
 		elem, err := c.elems(e.Elems, sc)
 		return valueOf(value.ListOf(elem)), err
@@ -295,6 +302,16 @@ func (c *checker) name(e *NameRef, sc *scope) (Static, error) {
 			return Static{}, errAt(e.P, "syntax", "%s isn't a group name: use it inside an aggregate such as collect(%s), or group by it", n, n)
 		}
 	}
+	if c.outer != nil && sc.noRows == "" {
+		t, ok, err := c.outerVar(e.P, n)
+		if err != nil {
+			return t, err
+		}
+		if ok {
+			c.info.Refs[e] = Ref{RefOuter, n}
+			return t, nil
+		}
+	}
 	if t, ok := sc.fields[n]; ok {
 		c.info.Refs[e] = Ref{RefField, n}
 		return valueOf(t), nil
@@ -313,7 +330,7 @@ func (c *checker) name(e *NameRef, sc *scope) (Static, error) {
 	if sc.fields != nil {
 		return Static{}, errAt(e.P, "unknown_field", "no field %s%s", n, didYouMean(n, sc.names()))
 	}
-	return Static{}, errAt(e.P, "not_found", "no variable %s%s", n, didYouMean(n, sc.names()))
+	return Static{}, errAt(e.P, "not_found", "no variable %s%s", n, didYouMean(n, append(sc.names(), c.outerNames()...)))
 }
 
 // cond checks a condition: a bool (or a value only known at run time).
@@ -616,11 +633,27 @@ func (c *checker) binary(e *Binary, sc *scope) (Static, error) {
 		}
 		return stBool, c.cond(e.Y, sc, e.Op)
 	}
-	x, err := c.expr(e.X, sc)
+	// A query whose values membership is tested in gives all of them.
+	many := func(side Expr) (Static, error) {
+		if q, ok := side.(*Subquery); ok && !q.Exists {
+			t, err := c.subquery(q, sc, true)
+			c.info.Types[side] = t
+			return t, err
+		}
+		return c.expr(side, sc)
+	}
+	left, right := c.expr, c.expr
+	switch e.Op {
+	case "in", "not in":
+		right = func(x Expr, _ *scope) (Static, error) { return many(x) }
+	case "has", "contains":
+		left = func(x Expr, _ *scope) (Static, error) { return many(x) }
+	}
+	x, err := left(e.X, sc)
 	if err != nil {
 		return x, err
 	}
-	y, err := c.expr(e.Y, sc)
+	y, err := right(e.Y, sc)
 	if err != nil {
 		return y, err
 	}

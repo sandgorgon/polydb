@@ -32,6 +32,12 @@ func (c *checker) pipeline(pl *Pipeline) ([]Column, error) {
 			}
 		}
 		var err error
+		if c.outer != nil {
+			switch st.(type) {
+			case *DataStep, *Bind:
+				return nil, errAt(st.Position(), "syntax", "a query inside an expression only reads; it can't change data or bind handles")
+			}
+		}
 		switch st := st.(type) {
 		case *Where:
 			err = c.cond(st.Cond, sc, "where")
@@ -40,6 +46,9 @@ func (c *checker) pipeline(pl *Pipeline) ([]Column, error) {
 		case *Let:
 			if _, bound := sc.lookup(st.Name); bound {
 				return nil, errAt(st.P, "constraint", "%s is already bound", st.Name)
+			}
+			if err := c.notOuter(st.P, st.Name); err != nil {
+				return nil, err
 			}
 			var t Static
 			if t, err = c.groupable(st, sc, st.Value); err == nil {
@@ -123,12 +132,21 @@ func (c *checker) source(pl *Pipeline, sc *scope) error {
 		if err != nil {
 			return err
 		}
+		if err := c.notOuter(pl.P, src.StartAs); err != nil {
+			return err
+		}
 		sc.bind(src.StartAs, t)
 		return nil
 	}
 	for _, kv := range src.Vars {
 		if _, dup := sc.lookup(kv.Var); dup {
 			return errAt(pl.P, "constraint", "variable %s is bound twice", kv.Var)
+		}
+		if kv.Kind == "" && c.outerHas(kv.Var) {
+			return errAt(pl.P, "constraint", "%s is bound outside this query; to start from it write find %s as x, and to find something else use another name", kv.Var, kv.Var)
+		}
+		if err := c.notOuter(pl.P, kv.Var); err != nil {
+			return err
 		}
 		t := stEntity
 		if kv.Kind != "" {
@@ -146,7 +164,13 @@ func (c *checker) source(pl *Pipeline, sc *scope) error {
 		if len(src.Vars) != 1 {
 			return errAt(src.In.Position(), "syntax", "find … in works with one variable")
 		}
-		t, err := c.expr(src.In, newScope())
+		var t Static
+		var err error
+		if q, ok := src.In.(*Subquery); ok && !q.Exists {
+			t, err = c.subquery(q, newScope(), true)
+		} else {
+			t, err = c.expr(src.In, newScope())
+		}
 		if err != nil {
 			return err
 		}
@@ -327,7 +351,13 @@ func (c *checker) follow(st *Follow, sc *scope) error {
 	if st.Shortest && !slices.ContainsFunc(pt.Edges, func(e *Edge) bool { return e.HasDepth }) {
 		return errAt(st.P, "syntax", "shortest needs a multi-hop step, such as ~knows*~>")
 	}
-	shared := false
+	c.outerNodes = nil
+	defer func() {
+		if len(c.outerNodes) > 0 {
+			c.info.OuterNodes[st] = c.outerNodes
+		}
+	}()
+	shared := len(sc.order) == 0 // on one row without variables
 	for i, n := range pt.Nodes {
 		bound, err := c.pnode(n, sc, i == 0, st.Match, verb)
 		if err != nil {
@@ -346,6 +376,9 @@ func (c *checker) follow(st *Follow, sc *scope) error {
 	if st.PathVar != "" {
 		if _, dup := sc.lookup(st.PathVar); dup {
 			return errAt(st.P, "constraint", "%s is already bound", st.PathVar)
+		}
+		if err := c.notOuter(st.P, st.PathVar); err != nil {
+			return err
 		}
 		sc.bind(st.PathVar, Static{Form: FormPath})
 	}
@@ -367,6 +400,15 @@ func (c *checker) pnode(n *PNode, sc *scope, first, match bool, verb string) (bo
 		return true, nil
 	}
 	t, bound := sc.lookup(n.Var)
+	if !bound && c.outer != nil {
+		var err error
+		if t, bound, err = c.outerVar(n.P, n.Var); err != nil {
+			return false, err
+		}
+		if bound && !slices.Contains(c.outerNodes, n.Var) {
+			c.outerNodes = append(c.outerNodes, n.Var)
+		}
+	}
 	if bound {
 		if n.Kind != "" {
 			return true, errAt(n.P, "syntax", "%s is already bound, so it can't take a kind here; write %s", n.Var, n.Var)
@@ -436,6 +478,9 @@ func (c *checker) edge(e *Edge, sc *scope, match bool) error {
 				return errAt(e.P, "constraint", "%s is already bound", e.Var)
 			}
 		} else {
+			if err := c.notOuter(e.P, e.Var); err != nil {
+				return err
+			}
 			sc.bind(e.Var, t)
 		}
 	}

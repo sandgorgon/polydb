@@ -1,0 +1,141 @@
+// Queries inside expressions (spec/rhizome.md §8.8).
+
+define kind Person { name: text, age: int?, boss: ref<Person>?, tags: set<text> default {} };
+define kind Paper { title: text, year: int };
+define relation wrote from Person to Paper { part: text default "author" };
+define relation knows from Person to Person;
+
+create Person @ann { name: "Ann", age: 50 };
+create Person @bo { name: "Bo", age: 30, boss: @ann };
+create Person @cy { name: "Cy", age: 40, boss: @ann };
+create Person @di { name: "Di" };
+create Paper @p1 { title: "One", year: 2001 };
+create Paper @p2 { title: "Two", year: 2010 };
+relate @ann ~wrote~> @p1;
+relate @ann ~wrote { part: "editor" }~> @p2;
+relate @bo ~wrote~> @p2;
+relate @ann ~knows~> @bo;
+relate @bo ~knows~> @cy;
+
+// A pattern: has a match, has none.
+find Person p | where exists(p ~wrote~> x) | sort p.name | show p.name;
+// => "Ann"
+// => "Bo"
+find Person p | where not exists(p ~wrote~> Paper x) | sort p.name | show p.name;
+// => "Cy"
+// => "Di"
+find Person p | where exists(p ~wrote~> Paper x where x.year < 2005) | show p.name;
+// => "Ann"
+find Person p | where exists(p ~wrote r~> x where r.part = "editor" and p.age > 10) | show p.name;
+// => "Ann"
+// From the other end, and between two variables.
+find Paper x | where exists(Person p ~wrote~> x where p.name = "Bo") | show x.title;
+// => "Two"
+find Person p, Person q | where p.age > q.age and not exists(p ~knows~> q) | sort p.name | show p.name, q.name;
+// => "Ann" | "Cy"
+// => "Cy" | "Bo"
+find Person p | where exists(p ~knows*~> @cy) | sort p.name | show p.name;
+// => "Ann"
+// => "Bo"
+find Person p | sort p.name | show p.name, exists(p ~knows~ x) as linked;
+// => "Ann" | true
+// => "Bo" | true
+// => "Cy" | true
+// => "Di" | false
+// The function is as before.
+find Person p | where not exists(p.age) | show p.name;
+// => "Di"
+
+// exists(find …)
+find Person p | where exists(find Person q | where q.boss = p and q.age > 35) | show p.name;
+// => "Ann"
+find Person p | where not exists(find Person q | where q.boss = p) | sort p.name | show p.name;
+// => "Bo"
+// => "Cy"
+// => "Di"
+
+// One value.
+find Person p | where p.age > (find Person q | show avg(q.age)) | show p.name;
+// => "Ann"
+find Person p | sort p.name | show p.name, (find Person q | where q.boss = p | show count()) as reports;
+// => "Ann" | 2
+// => "Bo" | 0
+// => "Cy" | 0
+// => "Di" | 0
+find Person p | where p.name = "Bo" | show (find Person q | where q.age > p.age | sort q.age | limit 1).name as next;
+// => "Cy"
+find Person p | where p.name = "Ann" | show (find Person q | where q.age > p.age | show q.name) as older;
+// => null
+find Person p | where p.name = "Di" | show (find Person q | show q.name);
+// error constraint: a query used as a value gave more than one row; use limit 1, an aggregate such as max(…) or collect(…), or test it with in or exists
+// From an outer variable.
+find Person p | sort p.name | let n = (find p as a | follow a ~wrote~> x | show count()) | where n > 0 | show p.name, n;
+// => "Ann" | 2
+// => "Bo" | 1
+find Person p | sort p.name | show p.name, (find p as a | follow a ~wrote~> x | sort x.title | show collect(x.title)) as titles | limit 2;
+// => "Ann" | ["One", "Two"]
+// => "Bo" | ["Two"]
+
+// Several values.
+find Person p | where p.age in (find Person q | where q.boss = @ann | show q.age) | sort p.name | show p.name;
+// => "Bo"
+// => "Cy"
+find Person p | where p not in (find Person q | where q.boss is not null | show q.boss) | sort p.name | show p.name;
+// => "Bo"
+// => "Cy"
+// => "Di"
+find Person p | where (find Paper x | show x.year) has 2001 and p.name = "Ann" | show p.name;
+// => "Ann"
+find Person p in (find Person q | where q.age < 45) | sort p.name | show p.name;
+// => "Bo"
+// => "Cy"
+
+// Nested, grouped, and in other places.
+find Person p | where exists(find Person q | where q.boss = p and exists(q ~wrote~> x where x.year > p.age)) | show p.name;
+// => "Ann"
+find Person p | where p.age is not null | group by p.age >= 40 as old | sort old | show old, count() as n, (find Person q | where q.age >= 40 and old | show count()) as m;
+// => false | 1 | 0
+// => true | 2 | 2
+find Person p | show p.name | where p.name in (find Person q | where q.name = p.name and q.age > 35 | show q.name) | sort p.name;
+// => "Ann"
+// => "Cy"
+update @di set age = (find Person q | show min(q.age)) - 1, tags = {"new"};
+find @di as d | show d.age;
+// => 29
+find Person p | where p.boss is null | update p set tags ++= {"top"} ;
+create Person { name: "Ed", age: (find Person q | show max(q.age)) + 1 };
+find Person p | where p.name = "Ed" | show p.age;
+// => 51
+find Person p | where not exists(p ~knows~ x) | delete p;
+// affected: 2
+
+explain find Person p | where p.age > (find Person q | show avg(q.age)) and exists(p ~knows~> x) | show p.name;
+// => "find" | "p: scan kind Person" | 3
+// => "where" | "where p.age > (find Person q | show avg(q.age)) and exists(p ~knows~> x) (checked at the source)" | null
+// => "show" | "show p.name" | null
+// => "query" | "(find Person q | show avg(q.age)): runs once" | null
+// => "query" | "exists(p ~knows~> x): runs for each row, with its p" | null
+
+// What isn't allowed.
+find Person p | where p.age > (find Person q) | show p.name;
+// error type
+find Person p | where p.age > (find Person q | show q.age, q.name) | show p.name;
+// error syntax: a query used as a value needs one column, and this one has 2; end it with | show …
+find Person p | where exists(find Person p) | show p.name;
+// error constraint: p is already bound outside this query; use another name
+find Person p | where exists(find p | where p.age = 1) | show p.name;
+// error constraint: p is bound outside this query; to start from it write find p as x, and to find something else use another name
+find Person p | where exists(find Person q | delete q) | show p.name;
+// error syntax: a query inside an expression only reads; it can't change data or bind handles
+find Person p | group by p.age as a | show a, (find Person q | where q.boss = p | show count());
+// error syntax: p isn't a group name of the query around this one, so it can't be used here
+find Person p | limit (find Person q | show count());
+// error syntax: limit needs a constant value, so it can't use a query
+define kind Bad { n: int default (find Person q | show count()) };
+// error syntax: a default needs a constant value, so it can't use a query
+define kind Bad { n: int check exists(find Person q | where q.age = n) };
+// error syntax: a check reads only the entity it is on, so it can't use a query
+find Person p | where exists(p ~knows~> q | show p.name;
+// error syntax
+find Person p | where exists(p q) | show p.name;
+// error syntax

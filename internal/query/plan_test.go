@@ -335,6 +335,25 @@ func plannerMatchesScan(t *testing.T, s *session, n int, seed uint64, queries in
 				func() string { return fmt.Sprintf("%s.name in %s.tags", q, p) },
 			)
 		}
+		if q == "" && n <= 200 { // some run once per row, which takes long in a cross product
+			forms = append(forms,
+				func() string { return fmt.Sprintf("exists(find Pet t | where t.owner = %s)", p) },
+				func() string { return fmt.Sprintf("not exists(find Pet t | where t.owner = %s)", p) },
+				func() string {
+					return fmt.Sprintf("%s %s (find Pet t | where t.name < \"pet%d\" | show t.owner)", p, pick("in", "not in"), rng.IntN(60))
+				},
+				func() string { return fmt.Sprintf("%s.age in (find Pet t | show t.owner.age)", p) },
+				func() string {
+					return fmt.Sprintf("%s.age %s (find Pet t | let a = t.owner.age | show %s(a))", p, pick("<", ">=", "="), pick("max", "min", "avg"))
+				},
+				func() string {
+					return fmt.Sprintf("(find Pet t | where t.owner = %s | show count()) > %d", p, rng.IntN(3))
+				},
+				func() string {
+					return fmt.Sprintf("%s.tags has (find Pet t | where t.owner = %s | sort t.name | limit 1 | show t.owner.city)", p, p)
+				},
+			)
+		}
 		return forms[rng.IntN(len(forms))]()
 	}
 	where := func(p, q string) string {

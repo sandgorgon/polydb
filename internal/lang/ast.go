@@ -349,11 +349,12 @@ type Pipeline struct {
 }
 
 // Source is either Vars (with an optional In) or a Start expression bound
-// to StartAs.
+// to StartAs. With neither it is one row without variables, which a
+// Subquery's pattern is matched on.
 type Source struct {
 	Vars    []KindVar
 	In      Expr
-	Start   Expr // *HandleRef, *Lit (ID) or *ParamRef
+	Start   Expr // *HandleRef, *Lit (ID), *ParamRef, or *NameRef in a Subquery
 	StartAs string
 }
 
@@ -656,6 +657,7 @@ func (*Call) expr()       {}
 func (*If) expr()         {}
 func (*Cast) expr()       {}
 func (*Exists) expr()     {}
+func (*Subquery) expr()   {}
 func (*ListLit) expr()    {}
 func (*SetLit) expr()     {}
 func (*MapLit) expr()     {}
@@ -782,6 +784,17 @@ type Cast struct {
 type Exists struct {
 	At
 	X Expr
+}
+
+// Subquery is a query inside an expression (spec/rhizome.md §8.8):
+// (find …), giving a value, or several after in; or exists(find …). It can
+// read the variables of the query around it. With Pattern set it is
+// exists(pattern where cond), and Query matches the pattern on one row.
+type Subquery struct {
+	At
+	Query   *Pipeline
+	Exists  bool
+	Pattern bool
 }
 
 type ListLit struct {

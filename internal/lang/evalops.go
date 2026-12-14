@@ -59,6 +59,18 @@ func (ev *Evaluator) binary(e *Binary, f *Frame) (value.Value, error) {
 	}
 	switch e.Op {
 	case "in", "not in", "has", "contains":
+		coll, elem := e.Y, e.X
+		if e.Op == "has" || e.Op == "contains" {
+			coll, elem = elem, coll
+		}
+		if q, ok := coll.(*Subquery); ok && ev.Sub != nil && !q.Exists {
+			v, err := ev.Eval(elem, f)
+			if err != nil {
+				return nil, err
+			}
+			in, err := ev.Sub.Contains(q, v, f)
+			return value.Bool(in == (e.Op != "not in")), err
+		}
 		if v, done, err := ev.itemIn(e, f); done {
 			return v, err
 		}

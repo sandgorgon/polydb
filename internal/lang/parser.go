@@ -1570,7 +1570,8 @@ func (p *parser) pipeline() (*Pipeline, error) {
 	}
 	t := p.tok()
 	_, isID := t.Val.(value.ID)
-	if t.Kind == Handle || t.Kind == Param || t.Kind == Literal && isID {
+	if t.Kind == Handle || t.Kind == Param || t.Kind == Literal && isID ||
+		t.Kind == Ident && p.peekTok(1).Is("as") && !p.peekTok(2).Is("of") {
 		start, err := p.target()
 		if err != nil {
 			return nil, err

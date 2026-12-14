@@ -48,7 +48,7 @@ func (x *executor) stream(pl *lang.Pipeline, run func(func(prow) error) error, n
 	for _, st := range pl.Steps[first:last] {
 		switch st := st.(type) {
 		case *lang.Follow:
-			names = appendNew(names, patternNames(st)...)
+			names = appendNew(names, x.patternNames(st)...)
 		case *lang.Let:
 			names = appendNew(names, st.Name)
 		case *lang.Show:

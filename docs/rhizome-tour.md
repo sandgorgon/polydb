@@ -442,6 +442,26 @@ find Person p
   | show company, count() as staff, collect(p.name) as names;
 ```
 
+## Queries inside queries
+
+`exists` asks whether something matches, and `not exists` finds what has
+no match:
+
+```rhizome
+find Person p | where not exists(p ~knows~> Person q) | show p.name;
+find Person p | where exists(p ~knows~> Person q where q.age > 40) | show p.name;
+```
+
+A query in parentheses is a value, or after `in`, a list of them:
+
+```rhizome
+find Person p | where p.age > (find Person q | show avg(q.age)) | show p.name;
+find Person p | where p in (find Person q | follow q ~knows~> f | show f) | show p.name;
+```
+
+The inner query can read the outer one's variables, and then runs for
+each row. That is quick from a relation or an indexed field.
+
 ## Changing data with a query
 
 A query can end with `update`, `delete`, `relate`, `unrelate`, `push`

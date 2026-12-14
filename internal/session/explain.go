@@ -1,10 +1,12 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sandgorgon/polydb/internal/engine"
@@ -63,6 +65,9 @@ func (s *env) plan(qc *query.Context, pl *lang.Pipeline) (*query.Result, error) 
 	for i, step := range pl.Steps {
 		add(r, stepName(step), stepDetail(info, step, i < consumed), nil)
 	}
+	for _, d := range subDetails(info) {
+		add(r, "query", d, nil)
+	}
 	return withWarnings(r, info, sp, func(msg string) { add(r, "warning", msg, nil) }), nil
 }
 
@@ -112,6 +117,26 @@ func stepDetail(info *lang.Info, step lang.Step, atSource bool) string {
 		detail += " (checked at the source)"
 	}
 	return detail
+}
+
+// subDetails says how each query inside an expression runs, in the order
+// they are written.
+func subDetails(info *lang.Info) []string {
+	qs := slices.SortedFunc(maps.Keys(info.Subs), func(a, b *lang.Subquery) int {
+		p, q := a.Position(), b.Position()
+		return cmp.Or(cmp.Compare(p.Line, q.Line), cmp.Compare(p.Col, q.Col))
+	})
+	var out []string
+	for _, q := range qs {
+		d := lang.FormatExpr(q) + ": "
+		if outer := info.Subs[q].Outer; len(outer) > 0 {
+			d += "runs for each row, with its " + strings.Join(outer, ", ")
+		} else {
+			d += "runs once"
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 // withWarnings adds the checker's and the planner's warnings to a result.
@@ -230,6 +255,9 @@ func (s *env) analyze(qc *query.Context, pl *lang.Pipeline) (*query.Result, erro
 			}
 		}
 		add(r, stepName(step), detail, nil, rows, d)
+	}
+	for _, d := range subDetails(info) {
+		add(r, "query", d, nil, nil, nil)
 	}
 	add(r, "total", "", nil, len(res.Rows), value.Duration(total))
 	return withWarnings(r, info, planned, func(msg string) { add(r, "warning", msg, nil, nil, nil) }), nil

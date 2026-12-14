@@ -315,14 +315,7 @@ func (p *parser) primary() (Expr, error) {
 			return &If{at, args[0], args[1], args[2]}, nil
 		case "exists":
 			p.advance()
-			args, err := p.args()
-			if err != nil {
-				return nil, err
-			}
-			if len(args) != 1 {
-				return nil, syntaxErr(t.Pos, "exists takes 1 argument")
-			}
-			return &Exists{at, args[0]}, nil
+			return p.exists(at)
 		case "sort":
 			// sort(list) is a function; the keyword names the pipeline
 			// step everywhere else.
@@ -357,6 +350,13 @@ func (p *parser) primary() (Expr, error) {
 			return &MetaRef{at, n}, err
 		case "(":
 			p.advance()
+			if p.tok().Is("find") {
+				q, err := p.pipeline()
+				if err != nil {
+					return nil, err
+				}
+				return &Subquery{At: at, Query: q}, p.expect(")")
+			}
 			x, err := p.expr()
 			if err != nil {
 				return nil, err
@@ -387,6 +387,50 @@ func (p *parser) primary() (Expr, error) {
 		return nil, syntaxErr(t.Pos, "expected an expression, found the keyword %s", t.Text)
 	}
 	return nil, p.errExpected("an expression")
+}
+
+// exists parses what follows the word: exists(expr), exists(find …) or
+// exists(pattern where cond).
+func (p *parser) exists(at At) (Expr, error) {
+	if p.tok().Is("(") && p.peekTok(1).Is("find") {
+		p.advance()
+		q, err := p.pipeline()
+		if err != nil {
+			return nil, err
+		}
+		return &Subquery{At: at, Query: q, Exists: true}, p.expect(")")
+	}
+	start := p.i
+	opens := p.tok().Is("(")
+	args, err := p.args()
+	if !opens {
+		return nil, err
+	}
+	if err == nil {
+		if len(args) != 1 {
+			return nil, syntaxErr(at.P, "exists takes 1 argument")
+		}
+		return &Exists{at, args[0]}, nil
+	}
+	// Not an expression. A pattern starts with a node and a relation step.
+	p.i = start + 1
+	if _, nerr := p.pnode(); nerr != nil || !p.tok().Is("~") && !p.tok().Is("<~") {
+		return nil, err
+	}
+	p.i = start + 1
+	m := &Follow{At: p.at(), Match: true}
+	if m.Pattern, err = p.pattern(); err != nil {
+		return nil, err
+	}
+	q := &Pipeline{At: at, Steps: []Step{m}}
+	if wat := p.at(); p.accept("where") {
+		w := &Where{At: wat}
+		if w.Cond, err = p.expr(); err != nil {
+			return nil, err
+		}
+		q.Steps = append(q.Steps, w)
+	}
+	return &Subquery{At: at, Query: q, Exists: true, Pattern: true}, p.expect(")")
 }
 
 func (p *parser) args() ([]Expr, error) {

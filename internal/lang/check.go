@@ -34,6 +34,7 @@ const (
 	RefVar    RefKind = iota + 1 // a pipeline variable, group name or show column
 	RefField                     // a field of the update target, or of the entity a check reads
 	RefColumn                    // an expression that names a show column, e.g. "p.name" after "show p.name"
+	RefOuter                     // in a Subquery, a name (or column) of a query around it
 )
 
 // Ref is what a name, or an expression naming a column, refers to.
@@ -65,6 +66,11 @@ type Info struct {
 	// Grouped marks steps that aggregate the whole stream as one group
 	// because they use aggregates without a "group by" before them.
 	Grouped map[Step]bool
+	// Subs is how each Subquery runs.
+	Subs map[*Subquery]*Sub
+	// OuterNodes are the pattern variables of a follow or match step that
+	// are bound outside the Subquery it is in.
+	OuterNodes map[*Follow][]string
 	// Warnings are problems that don't stop the statement, such as a
 	// cross product or a relation type that has never been used.
 	Warnings []*Error
@@ -94,8 +100,11 @@ func CheckExpr(env *Env, e Expr, vars map[string]Static) (*Info, Static, error) 
 }
 
 type checker struct {
-	env  *Env
-	info *Info
+	env   *Env
+	info  *Info
+	outer *outerScope // the query around the Subquery being checked
+
+	outerNodes []string // collected for Info.OuterNodes
 }
 
 func newChecker(env *Env) *checker {
@@ -108,6 +117,9 @@ func newChecker(env *Env) *checker {
 		Refs:    map[Expr]Ref{},
 		Columns: map[*Pipeline][]Column{},
 		Grouped: map[Step]bool{},
+
+		Subs:       map[*Subquery]*Sub{},
+		OuterNodes: map[*Follow][]string{},
 	}}
 }
 
@@ -934,6 +946,24 @@ func (c *checker) target(e Expr, sc *scope) (Static, error) {
 		c.info.Types[e] = t
 		return t, nil
 	case *NameRef:
+		if sc == nil && c.outer != nil { // find p as x, in a Subquery
+			t, ok, err := c.outerVar(e.P, e.Name)
+			if err != nil {
+				return Static{}, err
+			}
+			if !ok {
+				return Static{}, errAt(e.P, "not_found", "no variable %s%s", e.Name, didYouMean(e.Name, c.outerNames()))
+			}
+			if t.Form != FormEntity && t.Form != FormNode {
+				if r := value.Required(t.asValue()); t.Form != FormValue || r.Code != value.CodeRef && r.Code != value.CodeID {
+					return Static{}, typeErr(e.P, "%s is %s, not an entity", e.Name, t)
+				}
+				t = Static{Form: FormNode}
+			}
+			c.info.Types[e] = t
+			c.info.Refs[e] = Ref{RefOuter, e.Name}
+			return t, nil
+		}
 		if sc == nil {
 			return Static{}, errAt(e.P, "syntax", "%s: a bare name only names a target inside a pipeline; use @handle or #id", e.Name)
 		}

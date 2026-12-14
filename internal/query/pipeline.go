@@ -178,7 +178,7 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 			rows, err = x.filter(rows, st.Cond)
 		case *lang.Follow:
 			rows, err = x.follow(st, rows)
-			names = appendNew(names, patternNames(st)...)
+			names = appendNew(names, x.patternNames(st)...)
 		case *lang.Let:
 			for i, r := range rows {
 				var v value.Value
@@ -254,10 +254,12 @@ func appendNew(names []string, add ...string) []string {
 
 // patternNames lists the variables a follow or match step may bind, in
 // the order the checker binds them.
-func patternNames(st *lang.Follow) []string {
+func (x *executor) patternNames(st *lang.Follow) []string {
 	var out []string
 	for _, n := range st.Pattern.Nodes {
-		out = append(out, n.Var)
+		if !slices.Contains(x.info.OuterNodes[st], n.Var) {
+			out = append(out, n.Var)
+		}
 	}
 	for _, e := range st.Pattern.Edges {
 		out = append(out, e.Var)
@@ -273,6 +275,14 @@ func patternNames(st *lang.Follow) []string {
 // emit returns.
 func (x *executor) openSource(pl *lang.Pipeline) ([]string, int, func(emit func(prow) error) error, error) {
 	src := &pl.Source
+	if src.Start == nil && len(src.Vars) == 0 { // an exists pattern: one row
+		return nil, 0, func(emit func(prow) error) error { return emit(prow{vars: lang.Row{}}) }, nil
+	}
+	if n, ok := src.Start.(*lang.NameRef); ok {
+		if v, err := x.eval(n, nil); err != nil || value.IsNull(v) { // from nothing
+			return []string{src.StartAs}, 0, func(func(prow) error) error { return nil }, err
+		}
+	}
 	if src.Start != nil {
 		id, n, err := x.target(src.Start, nil)
 		if err != nil {
@@ -731,6 +741,16 @@ func (x *executor) follow(st *lang.Follow, rows []prow) ([]prow, error) {
 // at the first error emit returns.
 func (x *executor) matchPattern(st *lang.Follow, r prow, emit func(prow) error) error {
 	pt := st.Pattern
+	if x.past != nil { // in an expression of an as of query
+		return errAt(st, "unsupported", "relations have no history, so an as of query can't follow them")
+	}
+	for _, n := range x.info.OuterNodes[st] {
+		v := x.ev.Outer[n]
+		if value.IsNull(v) {
+			return nil // nothing to match at
+		}
+		r = r.with(n, v)
+	}
 	starts, err := x.startNodes(pt.Nodes[0], r)
 	if err != nil {
 		return err
