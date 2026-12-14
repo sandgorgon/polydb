@@ -560,7 +560,7 @@ func (tx *Tx) buildUnique(ix *model.Index) error {
 		return err
 	}
 	for _, eid := range members {
-		st, err := tx.loadEntity(eid)
+		st, err := tx.loadForUpdate(eid) // collections have no keys
 		if err != nil {
 			return err
 		}

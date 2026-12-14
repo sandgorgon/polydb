@@ -1423,11 +1423,11 @@ func (x *executor) candidates(pl *lang.Pipeline, lv *level, f *lang.Frame) ([]va
 		}
 		var out []value.ID
 		for _, id := range ids {
-			e, ok, err := x.graph.entity(id)
+			k, ok, err := x.graph.kindOf(id)
 			if err != nil {
 				return nil, fail(pl, err)
 			}
-			if ok && (lv.kind == nil || e.Kind != nil && e.Kind.ID == lv.kind.ID) {
+			if ok && (lv.kind == nil || k != nil && k.ID == lv.kind.ID) {
 				out = append(out, id)
 			}
 		}
@@ -1485,7 +1485,7 @@ func (x *executor) scanLevel(pl *lang.Pipeline, lv *level) ([]value.ID, error) {
 		}
 		if filter {
 			var ok bool
-			if _, ok, stop = x.graph.entity(id); stop != nil || !ok {
+			if _, ok, stop = x.graph.kindOf(id); stop != nil || !ok {
 				return stop == nil
 			}
 		}

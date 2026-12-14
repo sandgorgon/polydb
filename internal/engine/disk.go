@@ -18,7 +18,8 @@ import (
 //
 // The system store holds:
 //
-//	format       the layout version, "1"
+//	format       the layout version: "1", or "2" once a collection has
+//	             been stored item by item (items.go)
 //	next-db      the next database number
 //	db/<name>    the database's number
 //	security     users, roles, grants and keys (security.Store.Marshal)
@@ -28,7 +29,32 @@ import (
 // startup. Databases are numbered rather than named on disk, so names
 // that differ only in case work on file systems that ignore case.
 
-const diskFormat = "1"
+// Formats of the data directory. A new directory starts at the first,
+// and moves on when a transaction first needs a later one, so that
+// earlier versions can open it for as long as they can read all of it.
+const (
+	formatFirst = 1
+	formatItems = 2 // collections stored item by item
+	formatLast  = formatItems
+)
+
+// useFormat notes, before a commit that needs it, that the data directory
+// holds data in format f.
+func (e *Engine) useFormat(f int) error {
+	if e.sys == nil {
+		return nil
+	}
+	e.formatMu.Lock()
+	defer e.formatMu.Unlock()
+	if e.format >= f {
+		return nil
+	}
+	if err := e.sysApply(func(b *storage.Batch) { b.Set([]byte("format"), []byte(strconv.Itoa(f))) }); err != nil {
+		return wrap(CodeInternal, err)
+	}
+	e.format = f
+	return nil
+}
 
 func (e *Engine) storeOptions(dir string) lsm.Options {
 	o := e.opts.Storage
@@ -77,11 +103,15 @@ func (e *Engine) load() (err error) {
 	case err != nil:
 		return wrap(CodeInternal, err)
 	case !ok:
-		if err := e.sysApply(func(b *storage.Batch) { b.Set([]byte("format"), []byte(diskFormat)) }); err != nil {
-			return wrap(CodeInternal, err)
+		if err := e.useFormat(formatFirst); err != nil {
+			return err
 		}
-	case format != diskFormat:
-		return errorf(CodeInternal, "%s holds data in format %s, which this version doesn't read", e.opts.Dir, format)
+	default:
+		n, err := strconv.Atoi(format)
+		if err != nil || n < formatFirst || n > formatLast {
+			return errorf(CodeInternal, "%s holds data in format %s, which this version doesn't read", e.opts.Dir, format)
+		}
+		e.format = n
 	}
 
 	if data, ok, err := e.sysGet("security"); err != nil {

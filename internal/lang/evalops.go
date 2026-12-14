@@ -57,6 +57,12 @@ func (ev *Evaluator) binary(e *Binary, f *Frame) (value.Value, error) {
 	if e.Op == "and" || e.Op == "or" {
 		return ev.logic(e, f)
 	}
+	switch e.Op {
+	case "in", "not in", "has", "contains":
+		if v, done, err := ev.itemIn(e, f); done {
+			return v, err
+		}
+	}
 	x, err := ev.EvalLazy(e.X, f)
 	if err != nil {
 		return nil, err

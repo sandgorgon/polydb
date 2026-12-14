@@ -37,6 +37,11 @@ func (ev *Evaluator) call(e *Call, f *Frame) (value.Value, error) {
 	case "score":
 		return ev.score(e, f)
 	case "len":
+		if it, err := ev.items(e.Args[0], f); err != nil {
+			return nil, err
+		} else if it != nil {
+			return value.Int(it.Len()), nil
+		}
 		// The length of a large value needs no loading: bytes have it,
 		// and text counts its characters a piece at a time.
 		v, err := ev.EvalLazy(e.Args[0], f)
@@ -59,6 +64,12 @@ func (ev *Evaluator) call(e *Call, f *Frame) (value.Value, error) {
 			}
 		}
 		return ev.callWith(e, []value.Value{v})
+	case "peek":
+		if it, err := ev.items(e.Args[0], f); err != nil {
+			return nil, err
+		} else if it != nil && it.Code().IsQueue() {
+			return it.Peek()
+		}
 	case "substr":
 		// A cut of a large text reads only up to its end.
 		v, err := ev.EvalLazy(e.Args[0], f)

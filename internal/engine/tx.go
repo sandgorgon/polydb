@@ -44,6 +44,8 @@ type Tx struct {
 	purged        []Purge    // histories purged, for the log once committed
 
 	cursors map[string]*txn.Cursor // getNear
+
+	usesItems bool // it stored a collection item by item
 }
 
 // Catalog returns the catalog as this transaction sees it, including its
@@ -77,6 +79,12 @@ func (tx *Tx) Commit() error {
 	if err := tx.syncBlobs(); err != nil {
 		tx.t.Rollback()
 		return err
+	}
+	if tx.usesItems {
+		if err := tx.db.eng.useFormat(formatItems); err != nil {
+			tx.t.Rollback()
+			return err
+		}
 	}
 	seq, err := tx.t.Commit()
 	if err != nil {
@@ -243,16 +251,26 @@ type entState struct {
 	deleted  bool
 	// blobs names the loaded fields whose records held blob references.
 	blobs map[string]bool
+	// items are the loaded collections stored item by item, and edited
+	// those of them changed so (items.go).
+	items, edited map[string]keys.Items
 	// imported keeps the metadata an import gives (ImportEntity).
 	imported bool
 }
 
-func (tx *Tx) loadEntity(id value.ID) (*entState, error) { return tx.loadEntityAs(id, true) }
+func (tx *Tx) loadEntity(id value.ID) (*entState, error) { return tx.loadEntityAs(id, loadWhole) }
 
-// loadEntityAs loads an entity, with large values as value.Lazy, or left
-// as blob references unless resolve is set. Such a state is only for
-// reading.
-func (tx *Tx) loadEntityAs(id value.ID, resolve bool) (*entState, error) {
+// loadMode is how loadEntityAs gives values stored outside the field's
+// record.
+type loadMode int
+
+const (
+	loadWhole loadMode = iota // large values as value.Lazy, collections whole
+	loadItems                 // collections stored item by item as keys.Items
+	loadRefs                  // also large values as value.BlobRef: only for reading
+)
+
+func (tx *Tx) loadEntityAs(id value.ID, mode loadMode) (*entState, error) {
 	b, ok, err := tx.get(keys.Entity(id))
 	if err != nil {
 		return nil, err
@@ -283,7 +301,7 @@ func (tx *Tx) loadEntityAs(id value.ID, resolve bool) (*entState, error) {
 			return wrap(CodeInternal, err)
 		}
 		if _, ok := f.Value.(value.BlobRef); ok {
-			if !resolve {
+			if mode == loadRefs {
 				st.fields[name], st.orig[name] = f, f
 				return nil
 			}
@@ -294,6 +312,17 @@ func (tx *Tx) loadEntityAs(id value.ID, resolve bool) (*entState, error) {
 				st.blobs = map[string]bool{}
 			}
 			st.blobs[name] = true
+		}
+		if it, ok := f.Value.(keys.Items); ok {
+			if st.items == nil {
+				st.items = map[string]keys.Items{}
+			}
+			st.items[name] = it
+			if mode == loadWhole {
+				if f.Value, err = tx.whole(it); err != nil {
+					return err
+				}
+			}
 		}
 		st.fields[name], st.orig[name] = f, f
 		return nil
@@ -348,6 +377,9 @@ func (tx *Tx) save(st *entState) error {
 			return err
 		}
 		if err := checkRequired(st); err != nil {
+			return err
+		}
+		if err := tx.readNeeded(st); err != nil {
 			return err
 		}
 		if err := tx.checkEntity(st); err != nil {
@@ -424,6 +456,9 @@ func (tx *Tx) save(st *entState) error {
 		if f, ok := st.fields[name]; !ok || st.deleted {
 			tx.t.Delete(keys.Field(id, name))
 			tx.t.Delete(keys.Node(old.ID))
+			if it, ok := st.items[name]; ok {
+				tx.deleteItems(it)
+			}
 		} else if f.ID != old.ID {
 			tx.t.Delete(keys.Node(old.ID))
 		}
@@ -437,6 +472,15 @@ func (tx *Tx) save(st *entState) error {
 			if ref, ok := stored[name].(value.BlobRef); ok {
 				cp := *f
 				cp.Value = ref
+				out = &cp
+			}
+			v, err := tx.storeItems(st, name, f.Value)
+			if err != nil {
+				return err
+			}
+			if it, ok := v.(keys.Items); ok {
+				cp := *f
+				cp.Value = it
 				out = &cp
 			}
 			rec, err := keys.EncodeField(out, cat)

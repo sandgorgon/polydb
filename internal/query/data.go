@@ -82,7 +82,7 @@ func (x *executor) needVisible(n lang.Node, id value.ID) error {
 	if x.ctx.Access == nil {
 		return nil
 	}
-	if _, ok, err := x.graph.entity(id); err != nil || ok {
+	if _, ok, err := x.graph.kindOf(id); err != nil || ok {
 		return fail(n, err)
 	}
 	k, err := x.nodeKind(n, id)
@@ -196,6 +196,11 @@ func (x *executor) update(s *lang.Update, row lang.Row) (int, error) {
 // field or metadata.
 func (x *executor) assign(as *lang.Assign, id value.ID, f *lang.Frame) error {
 	lv := as.Target
+	if !lv.Meta {
+		if done, err := x.assignItems(as, id, f); done || err != nil {
+			return err
+		}
+	}
 	var cur value.Value
 	var err error
 	if lv.Meta {
@@ -234,6 +239,95 @@ func (x *executor) assign(as *lang.Assign, id value.ID, f *lang.Frame) error {
 	}
 	x.graph.reset()
 	return fail(as, err)
+}
+
+// assignItems runs an assignment that changes some items of a set or map
+// stored item by item, without reading the others: name[key] op v,
+// name ++= v and name --= v. It returns false, having changed nothing,
+// for any other.
+func (x *executor) assignItems(as *lang.Assign, id value.ID, f *lang.Frame) (bool, error) {
+	lv := as.Target
+	if len(lv.Steps) == 0 && as.Op != "++=" && as.Op != "--=" {
+		return false, nil
+	}
+	items, err := x.graph.FieldItems(id, lv.Name)
+	if err != nil {
+		return false, fail(as, err)
+	}
+	if items == nil || items.Code().IsQueue() || len(lv.Steps) > 0 && items.Code() != value.CodeMap {
+		return false, nil
+	}
+	rhs, err := x.evalLazy(as.Value, f)
+	if err != nil {
+		return false, err
+	}
+	var change func(*engine.ItemEdit) error
+	if len(lv.Steps) > 0 {
+		var key value.Value = value.MustText(lv.Steps[0].Field)
+		if ix := lv.Steps[0].Index; ix != nil {
+			if key, err = x.eval(ix, f); err != nil {
+				return false, err
+			}
+		}
+		change = func(e *engine.ItemEdit) error {
+			old, _, err := e.Get(key)
+			if err != nil {
+				return err
+			}
+			nv, err := x.setIn(as, orNull(old), lv.Steps[1:], f, func(old value.Value) (value.Value, error) {
+				return x.ev.Assign(as, old, rhs)
+			})
+			if err != nil {
+				return err
+			}
+			return e.Put([]value.Value{key}, []value.Value{nv})
+		}
+	} else {
+		if rhs, err = x.ev.Load(as, rhs); err != nil {
+			return false, fail(as, err)
+		}
+		var ks, vs []value.Value
+		switch r := rhs.(type) {
+		case value.Set:
+			if as.Op == "++=" && items.Code() != value.CodeSet {
+				return false, nil
+			}
+			ks = r.Values()
+		case value.Map:
+			if as.Op != "++=" || items.Code() != value.CodeMap {
+				return false, nil
+			}
+			for k, v := range r.All() {
+				ks, vs = append(ks, k), append(vs, v)
+			}
+		case value.List:
+			if as.Op != "--=" {
+				return false, nil
+			}
+			ks = r.Values()
+		default:
+			return false, nil // an error, or null
+		}
+		if as.Op == "++=" {
+			change = func(e *engine.ItemEdit) error { return e.Put(ks, vs) }
+		} else {
+			// A ref also removes its ID, and an ID its ref.
+			for _, k := range ks {
+				switch k := k.(type) {
+				case value.Ref:
+					ks = append(ks, k.Target)
+				case value.ID:
+					ks = append(ks, value.Ref{Target: k})
+				}
+			}
+			change = func(e *engine.ItemEdit) error { return e.Remove(ks) }
+		}
+	}
+	done, err := x.tx.EditItems(id, lv.Name, change)
+	if done {
+		x.graph.reset()
+	}
+	return done, fail(as, err)
 }
 
 func orNull(v value.Value) value.Value {

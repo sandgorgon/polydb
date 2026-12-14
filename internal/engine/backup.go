@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sandgorgon/polydb/internal/keys"
 	"github.com/sandgorgon/polydb/internal/storage"
 	"github.com/sandgorgon/polydb/internal/storage/lsm"
 	"github.com/sandgorgon/polydb/internal/storage/vfs"
@@ -38,8 +39,8 @@ import (
 // Users, roles and grants live in the system store, not in a database,
 // so a backup doesn't hold them.
 
-// backupFormat is the version of the backup layout.
-const backupFormat = 1
+// A backup's format is the first its data needs (disk.go), so that
+// earlier versions restore what they can read.
 
 // BackupInfo describes a backup: the BACKUP file.
 type BackupInfo struct {
@@ -91,7 +92,7 @@ func (db *DB) Backup(ctx context.Context, fs vfs.FS, dir string) (info *BackupIn
 	}()
 	t := db.mgr.Begin(true)
 	defer t.Rollback()
-	info = &BackupInfo{Format: backupFormat, Database: db.name, Created: db.eng.opts.Now().UTC(), Seq: t.Seq()}
+	info = &BackupInfo{Format: formatFirst, Database: db.name, Created: db.eng.opts.Now().UTC(), Seq: t.Seq()}
 
 	// The store: every key of the snapshot, written as compacted tables.
 	it := t.Iter(storage.IterOptions{})
@@ -108,6 +109,9 @@ func (db *DB) Backup(ctx context.Context, fs vfs.FS, dir string) (info *BackupIn
 			return nil, nil, false, it.Err()
 		}
 		info.Keys++
+		if k := it.Key(); k[0] == keys.PrefixItem {
+			info.Format = formatItems
+		}
 		return it.Key(), it.Value(), true, nil
 	})
 	if err != nil {
@@ -250,7 +254,7 @@ func ReadBackup(fs vfs.FS, dir string) (*BackupInfo, error) {
 	if err := json.Unmarshal(data, &info); err != nil {
 		return nil, errorf(CodeInternal, "%s/BACKUP: %v", dir, err)
 	}
-	if info.Format != backupFormat {
+	if info.Format < formatFirst || info.Format > formatLast {
 		return nil, errorf(CodeUnsupported, "%s is a backup in format %d, which this version doesn't read", dir, info.Format)
 	}
 	for _, bf := range info.Files {
@@ -346,6 +350,9 @@ func copyBackup(ctx context.Context, fs vfs.FS, dir string, info *BackupInfo, fr
 func (e *Engine) restoreOnDisk(ctx context.Context, name string, fs vfs.FS, dir string, info *BackupInfo) (*DB, error) {
 	num, err := e.reserveNumber()
 	if err != nil {
+		return nil, err
+	}
+	if err := e.useFormat(info.Format); err != nil {
 		return nil, err
 	}
 	target := vfs.Join(e.databasesDir(), num)

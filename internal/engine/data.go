@@ -298,7 +298,7 @@ func (tx *Tx) checkTypeNames(t *value.Type) error {
 // Set changes the values of existing fields (declared by the kind or added
 // earlier). It never creates fields; see AddField.
 func (tx *Tx) Set(id value.ID, vals Fields) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -349,7 +349,7 @@ func (tx *Tx) setField(st *entState, name string, v value.Value) error {
 // Unset removes the value of an optional declared field or of an added
 // field, so it reads as absent. The field keeps its ID and relations.
 func (tx *Tx) Unset(id value.ID, names ...string) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -375,7 +375,7 @@ func (tx *Tx) Unset(id value.ID, names ...string) error {
 
 // AddField adds fields to one entity (spec/rhizome.md §6.2).
 func (tx *Tx) AddField(id value.ID, adds ...Add) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -390,7 +390,7 @@ func (tx *Tx) AddField(id value.ID, adds ...Add) error {
 // DropField removes fields the entity added itself. Relations attached to
 // a dropped field are removed (or block the drop) as for a deleted entity.
 func (tx *Tx) DropField(id value.ID, names ...string) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -412,7 +412,7 @@ func (tx *Tx) DropField(id value.ID, names ...string) error {
 
 // SetLabels replaces an entity's labels.
 func (tx *Tx) SetLabels(id value.ID, labels value.Set) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,7 @@ func (tx *Tx) SetLabels(id value.ID, labels value.Set) error {
 
 // SetProps replaces an entity's custom metadata properties.
 func (tx *Tx) SetProps(id value.ID, props value.Map) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -444,7 +444,7 @@ func (tx *Tx) SetProps(id value.ID, props value.Map) error {
 // (spec/rhizome.md §6.3). It fails if a restrict relation or restrict ref
 // points to the entity or one of its fields.
 func (tx *Tx) Delete(id value.ID) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -593,10 +593,52 @@ func (tx *Tx) EntityKind(id value.ID) (kind *model.Kind, isEntity bool, err erro
 	return kind, true, nil
 }
 
+// EntityHead reads an entity without its fields: its kind and metadata.
+func (tx *Tx) EntityHead(id value.ID) (*Entity, error) {
+	b, ok, err := tx.getNear("", keys.Entity(id))
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errorf(CodeNotFound, "no entity %s", id)
+	}
+	e, err := keys.DecodeEntity(id, b)
+	if err != nil {
+		return nil, wrap(CodeInternal, err)
+	}
+	kind, _, err := tx.EntityKind(id)
+	if err != nil {
+		return nil, err
+	}
+	return &Entity{Entity: e, Kind: kind}, nil
+}
+
+// NodeEntity returns the entity a node belongs to: itself, or the entity
+// a field is of.
+func (tx *Tx) NodeEntity(id value.ID) (value.ID, error) {
+	n, ok, err := tx.node(id, false)
+	if err != nil {
+		return id, err
+	}
+	if !ok {
+		return id, errorf(CodeNotFound, "no entity or field %s", id)
+	}
+	if n.Kind == model.NodeField {
+		return n.Entity, nil
+	}
+	return id, nil
+}
+
 // EntityField reads one field of an entity without loading the others:
 // the entity's kind (nil for kindless) and the field's value, nil when
 // the field is absent. isEntity is false when id isn't an entity.
 func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.Value, isEntity bool, err error) {
+	return tx.entityField(id, name, false)
+}
+
+// entityField is EntityField. With items it returns a collection stored
+// item by item as keys.Items.
+func (tx *Tx) entityField(id value.ID, name string, items bool) (kind *model.Kind, v value.Value, isEntity bool, err error) {
 	b, ok, err := tx.getNear("", keys.Entity(id))
 	if err != nil || !ok {
 		return nil, nil, false, err
@@ -610,7 +652,7 @@ func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.V
 			return nil, nil, false, errorf(CodeInternal, "entity %s has unknown kind %s", id, kid)
 		}
 	}
-	if v, err = tx.FieldValue(id, kind, name); err != nil {
+	if v, err = tx.fieldValue(id, kind, name, items); err != nil {
 		return nil, nil, false, err
 	}
 	return kind, v, true, nil
@@ -619,6 +661,10 @@ func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.V
 // FieldValue reads one field of an entity whose kind the caller already
 // has (from EntityKind or EntityField): its value, nil when absent.
 func (tx *Tx) FieldValue(id value.ID, kind *model.Kind, name string) (value.Value, error) {
+	return tx.fieldValue(id, kind, name, false)
+}
+
+func (tx *Tx) fieldValue(id value.ID, kind *model.Kind, name string, items bool) (value.Value, error) {
 	fb, ok, err := tx.getNear(name, keys.Field(id, name))
 	if err != nil || !ok {
 		return nil, err
@@ -627,20 +673,28 @@ func (tx *Tx) FieldValue(id value.ID, kind *model.Kind, name string) (value.Valu
 	if err != nil {
 		return nil, wrap(CodeInternal, err)
 	}
+	var altered *model.Kind
+	if kind != nil && !tx.alterJob {
+		altered, _ = tx.db.rewriting(kind.ID)
+	}
+	if _, ok := f.Value.(keys.Items); ok && items && altered == nil {
+		return f.Value, nil
+	}
 	v, err := tx.lazy(f.Value)
 	if err != nil {
 		return nil, err
 	}
-	if kind != nil && !tx.alterJob {
-		if k, ok := tx.db.rewriting(kind.ID); ok {
-			st := &entState{fields: map[string]*model.Field{name: f}}
-			f.Value = v
-			normalize(st, k)
-			if nf, ok := st.fields[name]; ok {
-				return nf.Value, nil
-			}
-			return nil, nil
+	if v, err = tx.whole(v); err != nil {
+		return nil, err
+	}
+	if altered != nil {
+		st := &entState{fields: map[string]*model.Field{name: f}}
+		f.Value = v
+		normalize(st, altered)
+		if nf, ok := st.fields[name]; ok {
+			return nf.Value, nil
 		}
+		return nil, nil
 	}
 	return v, nil
 }
@@ -671,7 +725,10 @@ func (tx *Tx) FieldByID(id value.ID) (*model.Field, error) {
 	if err != nil {
 		return nil, wrap(CodeInternal, err)
 	}
-	f.Value, err = tx.lazy(f.Value)
+	if f.Value, err = tx.lazy(f.Value); err != nil {
+		return nil, err
+	}
+	f.Value, err = tx.whole(f.Value)
 	return f, err
 }
 

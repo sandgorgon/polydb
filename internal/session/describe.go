@@ -89,7 +89,7 @@ func (s *env) describe(qc *query.Context, st *lang.Describe) (*query.Result, err
 			return nil, err
 		}
 		if n, ok, _ := tx.Exists(id); ok && n == model.NodeEntity {
-			if e, err := tx.Get(id); err == nil {
+			if e, err := tx.EntityHead(id); err == nil {
 				if err := s.need(st, security.Read, e.Kind); err != nil {
 					return nil, err
 				}

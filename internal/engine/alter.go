@@ -297,14 +297,9 @@ func normalize(st *entState, k *model.Kind) {
 			if err != nil {
 				continue // the check let it through; show it as it is
 			}
-			if c != f.Value || !f.Declared {
-				cp := *f
-				cp.Value, cp.Declared = c, true
-				if !f.Declared {
-					cp.Def = nil
-				}
-				st.fields[name] = &cp
-			}
+			cp := *f
+			cp.Value, cp.Declared, cp.Def = c, true, nil
+			st.fields[name] = &cp
 		}
 	}
 }

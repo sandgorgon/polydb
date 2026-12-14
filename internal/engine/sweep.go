@@ -147,7 +147,7 @@ func (tx *Tx) sweepVersions(id value.ID, now time.Time, r *SweepResult) error {
 	if n, ok, err := tx.Exists(id); err != nil {
 		return err
 	} else if ok && n == model.NodeEntity {
-		st, err := tx.loadEntity(id)
+		st, err := tx.loadForUpdate(id) // for its definitions
 		if err != nil {
 			return err
 		}

@@ -173,7 +173,8 @@ func DecodeFieldDef(v value.Value, tc TypeCodec) (*model.FieldDef, error) {
 }
 
 // EncodeField encodes a field record. The field's entity and name are in
-// its key.
+// its key. A collection stored item by item (Items) follows the other
+// parts, which earlier versions refuse to read.
 func EncodeField(f *model.Field, tc TypeCodec) ([]byte, error) {
 	var def value.Value = value.Null
 	if !f.Declared {
@@ -185,6 +186,9 @@ func EncodeField(f *model.Field, tc TypeCodec) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if it, ok := f.Value.(Items); ok {
+		return list(f.ID, value.Bool(f.Declared), value.Bool(true), value.Null, def, it.encode()), nil
+	}
 	var v value.Value = value.Null
 	if f.Value != nil {
 		v = f.Value
@@ -194,10 +198,15 @@ func EncodeField(f *model.Field, tc TypeCodec) ([]byte, error) {
 
 // DecodeField decodes a field record.
 func DecodeField(entity value.ID, name string, b []byte, tc TypeCodec) (*model.Field, error) {
-	vs, err := fields(b, "field", 5)
+	l, err := value.DecodeStored(b)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("keys: field record: %w", err)
 	}
+	fl, ok := l.(value.List)
+	if !ok || fl.Len() != 5 && fl.Len() != 6 {
+		return nil, errors.New("keys: field record is not a list of 5 or 6")
+	}
+	vs := fl.Values()
 	r := &reader{what: "field", vs: vs}
 	f := &model.Field{Entity: entity, Name: name}
 	f.ID = get[value.ID](r)
@@ -210,6 +219,13 @@ func DecodeField(entity value.ID, name string, b []byte, tc TypeCodec) (*model.F
 	def := r.next()
 	if r.err != nil {
 		return nil, r.err
+	}
+	if len(vs) == 6 { // a collection stored item by item
+		it, err := decodeItems(vs[5])
+		if err != nil {
+			return nil, err
+		}
+		f.Value = it
 	}
 	if f.Declared != value.IsNull(def) {
 		return nil, fmt.Errorf("keys: field %q: definition doesn't match declared flag", name)

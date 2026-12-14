@@ -368,7 +368,7 @@ Used for storing values and sending them over the wire.
   | 0x58–0x5B | fifo, lifo, ring, priority | parameters + elements |
   | 0x60 | record | record type id + fields in order |
   | 0x61 | union / any | carries the inner value's own tag |
-  | 0x70 | collection reference | pointer to an out-of-line collection (section 13) |
+  | 0x70 | reserved | meant for out-of-line collections, which the field's record describes instead (section 13.2) |
   | 0x80–0x8F | result-only values | entity, field, relation and path values sent in query results; never stored (protocol.md §6.5) |
   | 0xF0–0xFF | reserved | future types |
 
@@ -416,7 +416,7 @@ Used by exports (rhizome.md §4). It is exact: reading it back gives the value t
 ## 13. Large values
 
 - **Byte strings, text and images** over **16 KiB** go to the blob store. They're split into 1 MiB chunks, and each chunk is addressed by its SHA-256 hash, so identical content is stored only once. The field holds a blob reference (tag 0x22). Only whole field values (and their history versions) are stored this way; a large value inside a collection, a record, metadata or relation properties stays inline.
-- **Collections and queues** over **1,000 elements** (or 64 KiB encoded) are stored element by element in the key-value store instead of as one blob. Pushing to a queue, adding to a set or changing one map entry then doesn't rewrite the whole collection. (Not implemented yet: deferred until after v1.0, see plan.md.)
+- **Queues, sets and maps** over **1,000 items** (or 64 KiB encoded) are stored item by item in the key-value store instead of in the field's record, so that a push, or a change to one entry, doesn't rewrite the rest (§13.2).
 - The blob threshold is an engine setting (16 KiB by default, at least 4 KiB), the same for every database.
 - None of this is visible to queries.
 
@@ -439,6 +439,16 @@ Used by exports (rhizome.md §4). It is exact: reading it back gives the value t
 - **Uploads** (protocol.md §7) go to the blob store as they arrive. Text is normalized to NFC and checked to be UTF-8 while it streams, and an image's header is checked. A statement given an upload stores it without reading it again, or fails with `type` if it wasn't valid.
 - **Collection** runs with the history sweep (hourly by default). An entity that may have dropped a reference (a field overwritten or removed, the entity deleted, history pruned) is marked; the collector checks marked entities against the references they still hold, deletes blobs left without uses and chunks no blob lists, and rewrites sealed segments that are less than half live into the active one. A segment is deleted only once no open transaction's snapshot and no download lease (protocol.md §7) can still read it.
 - **Conflicts** settle races between writers and the collector: a writer reusing a blob guards its record, which the collector deletes; a writer reusing a chunk for new content rewrites the chunk's location record, which the collector deletes or moves. Whichever commits second fails and retries.
+
+### 13.2 Collections stored item by item
+
+- **Which:** a queue, set or map that is a whole field value (or the value of an `any` or union field). It moves to items when a change leaves it over 1,000 items or 64 KiB, and back into the field's record when it shrinks to half of both, so one around the limit doesn't go back and forth. Lists and arrays always stay whole: they are often vectors, read all at once, and taking an item out moves the positions of those after it. A collection inside another value, metadata and relation properties also stay inline.
+- **Layout:** each item has its own key: in push order for a fifo, lifo or ring queue, by priority and then push order for a priority queue, and by key encoding (§12.2) for a set's elements and a map's keys. The field's record holds the collection's type, its number of items and their size.
+- **Changes that touch only their own items:** `push`, `pop`, `m[key] = v` (and the other assignment operators on an entry), `s ++= {…}`, `m ++= {…}` and `--=`. Assigning a whole set or map compares it with the stored one and writes the entries that differ; assigning a whole queue writes it anew. Other fields of the entity change without reading the collection.
+- **Reads that touch only their own items**, when the collection is written directly as a field (`p.jobs`): `len`, `peek`, `m[key]`, `in`, `not in`, `has` and `contains` (for sets and maps). Everything else reads the whole collection, which for a large one takes several times as long as from a single record.
+- **What still costs the whole collection on each change:** a `check` that mentions the field reads it; a field with history stores every version whole; and setting elements of a collection of `ref<Kind>` checks every target.
+- **Conflicts** are as for a small collection: two transactions that change the same one conflict, whichever items they change.
+- **Compatibility:** the first collection stored this way moves the data directory, and backups made from then on, to format 2, which versions before this one refuse. Collections already stored whole move when they next change.
 
 ---
 

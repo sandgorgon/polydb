@@ -213,6 +213,9 @@ func (ev *Evaluator) eval(e Expr, f *Frame) (value.Value, error) {
 		}
 		return ev.Graph.DatabaseMeta(e.Name)
 	case *IndexExpr:
+		if v, _, done, err := ev.itemAt(e.X, e.Index, f); done {
+			return v, err
+		}
 		x, err := ev.Eval(e.X, f)
 		if err != nil {
 			return nil, err
@@ -457,6 +460,9 @@ func (ev *Evaluator) present(e Expr, f *Frame) (value.Value, bool, error) {
 		}
 		return ev.memberOK(x, owner, x.Name)
 	case *IndexExpr:
+		if v, ok, done, err := ev.itemAt(x.X, x.Index, f); done {
+			return v, ok, err
+		}
 		c, err := ev.Eval(x.X, f)
 		if err != nil {
 			return nil, false, err

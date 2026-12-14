@@ -130,7 +130,7 @@ func (tx *Tx) buildIndex(ix *model.Index) error {
 
 // indexEntity writes one entity's entry in an index.
 func (tx *Tx) indexEntity(ix *model.Index, id value.ID) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id) // collections have no index entries
 	if err != nil {
 		return err
 	}

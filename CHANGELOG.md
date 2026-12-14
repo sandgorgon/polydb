@@ -5,6 +5,18 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ## Unreleased
 
+### Upgrading
+
+This version reads data directories, backups and exports from every
+earlier 1.x as they are. One change to how data is stored: queues, sets
+and maps of more than 1,000 items (or 64 KiB) are now stored item by
+item. The first time one is written, the data directory moves to
+format 2, which earlier versions refuse to open (`… holds data in format
+2, which this version doesn't read`), and so do backups made from then
+on. So take a backup before upgrading if you might go back. Without such
+a collection, nothing changes and earlier versions still open the
+directory. Text indexes are as in 1.1.
+
 ### Added
 
 - **Shortest paths and reachability.** `follow shortest p ~knows*~> f`
@@ -19,6 +31,19 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Changed
 
+- **Large queues, sets and maps change fast.** With 100,000 items, a
+  `push`, a `pop`, `m["k"] = 1` or `s ++= {5}` takes about 45 µs instead
+  of 60 to 90 ms, because only the items it touches are written. So does
+  changing another field of the same entity. `len`, `peek`, `m["k"]` and
+  `x in s` on a field read only what they need (about 15 µs, from 3 to
+  15 ms). In exchange, writing or reading such a collection whole is
+  slower: showing a queue of 100,000 takes 15 ms instead of 3, and
+  setting one 190 instead of 80. Lists and arrays are stored whole, as
+  before. A `check` that mentions the field, or history on it, still
+  reads or copies all of it on each change.
+- **Permission checks, `::metadata` and kind tests read only an entity's
+  header**, not all its fields, so they no longer slow down with large
+  fields.
 - **Joins on values without an index are fast.** `find A a, B b | where
   a.n = b.n` reads each kind once and matches by hash, instead of reading
   B again for every A: 200 rows against 200,000 take 1.6 s, where it took
@@ -37,6 +62,10 @@ of release may change is in [compatibility](docs/compatibility.md).
 
 ### Fixed
 
+- **Reading an entity with a list, set, map or queue while its kind was
+  being altered in the background** could panic: a server answered
+  `internal`, and a program embedding PolyDB could crash. Kinds of over
+  1,000 entities are altered in the background.
 - **The parts of an image can be read in queries**, as the spec says:
   `p.photo.format`, `p.photo.width`, `p.photo.height` and
   `p.photo.data`. Before, they were a `type` error. The format and size

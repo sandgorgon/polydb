@@ -77,7 +77,7 @@ func (tx *Tx) PurgeHistory(id value.ID) (bool, error) {
 // a life record created now says it didn't exist before, as far as reads
 // of the past can tell.
 func (tx *Tx) restartHistory(id value.ID) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,10 @@ func (tx *Tx) restartHistory(id value.ID) error {
 			if err != nil {
 				return wrap(CodeInternal, err)
 			}
-			v = sf.Value // as stored: a large value stays a blob reference
+			// As stored: a large value stays a blob reference.
+			if v, err = tx.whole(sf.Value); err != nil {
+				return err
+			}
 		}
 		tx.t.Set(keys.History(id, name, now), keys.EncodeVersion(v))
 		recorded = true

@@ -11,7 +11,8 @@ import (
 )
 
 // queueOf returns a queue field of st, its current queue value and the
-// queue's type. An absent or null queue field is an empty queue.
+// queue's type. An absent or null queue field is an empty queue, and so
+// is one stored item by item: the field then holds keys.Items.
 func (tx *Tx) queueOf(st *entState, name string) (*model.Field, value.Queue, *value.Type, error) {
 	f, ok := st.fields[name]
 	var fd *model.FieldDef
@@ -26,6 +27,12 @@ func (tx *Tx) queueOf(st *entState, name string) (*model.Field, value.Queue, *va
 	var cur value.Value
 	if ok {
 		cur = f.Value
+	}
+	if it, ok := cur.(keys.Items); ok && it.Of.IsQueue() {
+		var err error
+		if cur, err = value.NewQueue(it.QueueType()); err != nil {
+			return nil, value.Queue{}, nil, wrap(CodeInternal, err)
+		}
 	}
 	if q, isQ := cur.(value.Queue); isQ {
 		t := fd.Type
@@ -57,7 +64,7 @@ func (st *entState) putValue(f *model.Field, v value.Value) {
 // priority queues only. Pushing to a full fifo, lifo or priority queue
 // fails; a full ring drops its oldest element.
 func (tx *Tx) Push(id value.ID, field string, v value.Value, priority int64) error {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -69,28 +76,58 @@ func (tx *Tx) Push(id value.ID, field string, v value.Value, priority int64) err
 	if err != nil {
 		return err
 	}
-	q, err = q.Push(c, priority)
-	if errors.Is(err, value.ErrQueueFull) {
+	it, byItem := f.Value.(keys.Items)
+	full := byItem && it.Of != value.CodeRing && it.Limit > 0 && it.Count >= it.Limit
+	// Pushing to the empty queue that stands for one stored item by item
+	// checks the element.
+	nq, err := q.Push(c, priority)
+	if full || errors.Is(err, value.ErrQueueFull) {
 		return errorf(CodeConstraint, "queue %s is full (max %d)", field, q.Limit())
 	} else if err != nil {
 		return errorf(CodeLimit, "queue %s: %v", field, err)
 	}
-	st.putValue(f, q)
+	if byItem {
+		if err := tx.writable(); err != nil {
+			return err
+		}
+		err = tx.editItems(st, f, t, func(e *ItemEdit) error { return e.push(c, priority) })
+		if err != nil {
+			return tx.fail(err)
+		}
+	} else {
+		st.putValue(f, nq)
+	}
 	return tx.fail2(tx.save(st))
 }
 
 // Pop removes and returns up to n elements from a queue field, in pop
 // order. An empty queue gives an empty slice.
 func (tx *Tx) Pop(id value.ID, field string, n int) ([]value.Value, error) {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id)
 	if err != nil {
 		return nil, err
 	}
-	f, q, _, err := tx.queueOf(st, field)
+	f, q, t, err := tx.queueOf(st, field)
 	if err != nil {
 		return nil, err
 	}
 	var out []value.Value
+	if it, ok := f.Value.(keys.Items); ok {
+		if n <= 0 || it.Count == 0 {
+			return nil, nil
+		}
+		if err := tx.writable(); err != nil {
+			return nil, err
+		}
+		err := tx.editItems(st, f, t, func(e *ItemEdit) (err error) {
+			out, err = e.pop(n)
+			return err
+		})
+		if err != nil {
+			return nil, tx.fail(err)
+		}
+		return out, tx.fail2(tx.save(st))
+	}
 	for len(out) < n && q.Len() > 0 {
 		var v value.Value
 		q, v = q.Pop()

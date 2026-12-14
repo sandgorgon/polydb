@@ -590,7 +590,12 @@ func TestBlobConcurrent(t *testing.T) {
 	var total BlobResult
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		r := collect(t, db)
+		r, err := db.CollectBlobs(context.Background())
+		if err != nil && !IsConflict(err) { // it may lose to a writer too often in a row
+			stop.Store(true)
+			wg.Wait()
+			t.Fatal(err)
+		}
 		total.Blobs += r.Blobs
 		total.Moved += r.Moved
 		total.Segments += r.Segments

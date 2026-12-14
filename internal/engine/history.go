@@ -194,7 +194,11 @@ func (tx *Tx) historyBaseline(old, nk *model.Kind) error {
 				if f.Declared || historyOf(old, f.Def).On {
 					return nil // declared fields are recorded below; this one already keeps history
 				}
-				tx.t.Set(keys.History(id, name, now), keys.EncodeVersion(f.Value))
+				v, err := tx.whole(f.Value)
+				if err != nil {
+					return err
+				}
+				tx.t.Set(keys.History(id, name, now), keys.EncodeVersion(v))
 				return nil
 			})
 			if err != nil {
@@ -210,7 +214,9 @@ func (tx *Tx) historyBaseline(old, nk *model.Kind) error {
 				if err != nil {
 					return wrap(CodeInternal, err)
 				}
-				v = f.Value
+				if v, err = tx.whole(f.Value); err != nil {
+					return err
+				}
 			}
 			tx.t.Set(keys.History(id, name, now), keys.EncodeVersion(v))
 		}
@@ -281,7 +287,7 @@ var errStopScan = errorf(CodeInternal, "stop")
 // FieldHistory returns a field's versions within its retention, oldest
 // first (the history statement). The field must have history.
 func (tx *Tx) FieldHistory(id value.ID, name string) ([]Version, error) {
-	st, err := tx.loadEntity(id)
+	st, err := tx.loadForUpdate(id) // for its definitions
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +357,7 @@ func (a *AsOf) entity(id value.ID) (*pastEntity, error) {
 	if n, ok, err := a.tx.Exists(id); err != nil {
 		return nil, err
 	} else if ok && n == model.NodeEntity {
-		if p.cur, err = a.tx.loadEntity(id); err != nil {
+		if p.cur, err = a.tx.loadForUpdate(id); err != nil {
 			return nil, err
 		}
 		p.kind = p.cur.kind

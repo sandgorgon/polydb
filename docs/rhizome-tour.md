@@ -516,7 +516,7 @@ The `pop` returns `"compile"`. `pop @w.jobs wait 30s` waits for an item
 to arrive instead of returning `null` at once, which lets a program
 wait for work without polling. Priority queues take
 `push … priority 5`. `peek(q)` and `len(q)` read a queue without
-changing it.
+changing it. All of these stay fast however long the queue is.
 
 ## History
 

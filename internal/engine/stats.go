@@ -251,7 +251,7 @@ func (tx *Tx) SampleStats(k *model.Kind) (*KindStats, error) {
 	for _, id := range ids {
 		// Large values stay references: their encodings, which carry the
 		// content hash, still count distinct values.
-		st, err := tx.loadEntityAs(id, false)
+		st, err := tx.loadEntityAs(id, loadRefs)
 		if err != nil {
 			return nil, err
 		}
@@ -264,6 +264,10 @@ func (tx *Tx) SampleStats(k *model.Kind) (*KindStats, error) {
 				a.nulls++
 			default:
 				a.present++
+				if it, ok := v.(keys.Items); ok {
+					a.all[string(it.ID[:])]++ // large collections count as distinct
+					continue
+				}
 				if key, err := value.Key(v); err == nil {
 					a.keyed = append(a.keyed, key)
 					a.all[string(key)]++

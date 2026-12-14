@@ -66,6 +66,9 @@ type Options struct {
 	// image field values are kept in the blob store (default 16 KiB, at
 	// least 4 KiB).
 	BlobThreshold int
+	// ItemThreshold is how many items a queue, set or map may have before
+	// it is stored item by item (default 1,000).
+	ItemThreshold int
 	// BlobSegmentSize is the size of the blob store's segment files
 	// (default blob.DefaultSegmentSize).
 	BlobSegmentSize int64
@@ -97,6 +100,9 @@ type Engine struct {
 
 	sec *security.Store
 	sys *lsm.Store // the system store, with a Dir
+
+	formatMu sync.Mutex
+	format   int // the data directory's format (disk.go)
 
 	mu     sync.RWMutex
 	dbs    map[string]*DB
@@ -138,6 +144,9 @@ func Open(opts Options) (*Engine, error) {
 		opts.BlobThreshold = DefaultBlobThreshold
 	}
 	opts.BlobThreshold = max(opts.BlobThreshold, minBlobThreshold)
+	if opts.ItemThreshold <= 0 {
+		opts.ItemThreshold = DefaultItemThreshold
+	}
 	if opts.BackupDir == "" && opts.Dir != "" {
 		opts.BackupDir = vfs.Join(opts.Dir, "backups")
 	}

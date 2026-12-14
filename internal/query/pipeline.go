@@ -386,7 +386,7 @@ func (x *executor) eachCandidate(pl *lang.Pipeline, kv lang.KindVar, fn func(val
 			if x.past != nil {
 				_, ok, stop = (&pastGraph{a: x.past, g: x.graph}).entity(id)
 			} else {
-				_, ok, stop = x.graph.entity(id)
+				_, ok, stop = x.graph.kindOf(id)
 			}
 			if stop != nil || !ok {
 				return stop == nil
@@ -447,10 +447,7 @@ func (x *executor) inList(e lang.Expr, kind string) ([]value.Value, error) {
 		if x.past != nil {
 			k, ok, err = (&pastGraph{a: x.past, g: x.graph}).entity(id)
 		} else {
-			var ent *engine.Entity
-			if ent, ok, err = x.graph.entity(id); ok {
-				k = ent.Kind
-			}
+			k, ok, err = x.graph.kindOf(id)
 		}
 		if err != nil {
 			return nil, fail(e, err)
@@ -656,8 +653,8 @@ func (x *executor) bind(st *lang.Bind, rows []prow) error {
 	h := Handle{ID: id, Node: n}
 	switch n {
 	case model.NodeEntity:
-		if e, _, err := x.graph.entity(id); err == nil && e.Kind != nil {
-			h.Kind = e.Kind.ID
+		if k, _, err := x.graph.kindOf(id); err == nil && k != nil {
+			h.Kind = k.ID
 		}
 	case model.NodeRelation:
 		if rel, err := x.tx.Relation(id); err == nil {

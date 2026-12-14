@@ -2,6 +2,7 @@ package query
 
 import (
 	"github.com/sandgorgon/polydb/internal/engine"
+	"github.com/sandgorgon/polydb/internal/lang"
 	"github.com/sandgorgon/polydb/internal/model"
 	"github.com/sandgorgon/polydb/internal/security"
 	"github.com/sandgorgon/polydb/value"
@@ -198,6 +199,20 @@ func (g *graph) kindOf(id value.ID) (*model.Kind, bool, error) {
 	return k, true, nil
 }
 
+// head reads an entity's kind and metadata, without its fields unless
+// they are loaded already; false if id isn't an entity, or is of a kind
+// the user can't read.
+func (g *graph) head(id value.ID) (*engine.Entity, bool, error) {
+	if e, ok := g.ents[id]; ok {
+		return e, true, nil
+	}
+	if _, ok, err := g.kindOf(id); err != nil || !ok {
+		return nil, false, err
+	}
+	e, err := g.tx.EntityHead(id)
+	return e, err == nil, err
+}
+
 func (g *graph) hide(id value.ID) {
 	if len(g.hidden) >= cacheLimit {
 		clear(g.hidden)
@@ -302,6 +317,35 @@ func (g *graph) Field(id value.ID, name string) (value.Value, bool, error) {
 	return v, true, nil
 }
 
+// FieldItems implements lang.ItemsGraph. When the field isn't stored item
+// by item, its value is kept for the Field call that follows.
+func (g *graph) FieldItems(id value.ID, name string) (lang.Items, error) {
+	if _, ok := g.ents[id]; ok || g.hidden[id] || g.last.id == id && g.last.name == name {
+		return nil, nil // Field has it
+	}
+	if p, ok := g.parts[id]; ok {
+		if _, ok := p.get(name); ok {
+			return nil, nil
+		}
+	}
+	if _, ok := g.rels[id]; ok {
+		return nil, nil
+	}
+	kind, v, items, isEntity, err := g.tx.EntityItems(id, name)
+	if err != nil || !isEntity {
+		return nil, err
+	}
+	if g.access != nil && !g.access.Can(security.Read, kind) {
+		g.hide(id)
+		return nil, nil
+	}
+	if items != nil {
+		return items, nil
+	}
+	g.last = lastField{id: id, name: name, v: v}
+	return nil, nil
+}
+
 // DatabaseMeta reads metadata of the transaction's database.
 func (g *graph) DatabaseMeta(name string) (value.Value, error) {
 	if name == "name" {
@@ -371,7 +415,7 @@ func (g *graph) Meta(id value.ID, name string) (value.Value, error) {
 			return value.MustText(k.Name), nil
 		}
 	}
-	e, ok, err := g.entity(id)
+	e, ok, err := g.head(id)
 	if err != nil {
 		return nil, err
 	}
@@ -476,15 +520,13 @@ func (g *graph) visible(id value.ID) (bool, error) {
 	}
 	switch n {
 	case model.NodeField:
-		f, err := g.tx.FieldByID(id)
-		if err != nil {
+		if id, err = g.tx.NodeEntity(id); err != nil {
 			return false, err
 		}
-		id = f.Entity
 	case model.NodeRelation:
 		return true, nil
 	}
-	_, ok, err = g.entity(id)
+	_, ok, err = g.kindOf(id)
 	return ok, err
 }
 

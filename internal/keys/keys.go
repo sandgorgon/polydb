@@ -12,6 +12,8 @@
 //	                                           with its entity and name, or relation)
 //	0x13 member   0x13 kind entity             entities of each kind
 //	0x14 backref  0x14 target field            a restrict ref field pointing at target
+//	0x15 item     0x15 items item              one item of a large queue, set or
+//	                                           map (items.go)
 //	0x20 relation 0x20 relation                type, endpoints, properties
 //	0x21 out      0x21 from type to relation   adjacency, by start node
 //	0x22 in       0x22 to type from relation   adjacency, by end node

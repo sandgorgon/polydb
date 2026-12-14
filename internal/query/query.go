@@ -259,21 +259,14 @@ func (x *executor) nodeKind(n lang.Node, id value.ID) (*model.Kind, error) {
 	if err != nil || !ok {
 		return nil, fail(n, err)
 	}
-	switch nk {
-	case model.NodeField:
-		f, err := x.tx.FieldByID(id)
-		if err != nil {
-			return nil, fail(n, err)
-		}
-		id = f.Entity
-	case model.NodeRelation:
+	if nk == model.NodeRelation {
 		return nil, nil
 	}
-	e, err := x.tx.Get(id)
-	if err != nil {
+	if id, err = x.tx.NodeEntity(id); err != nil {
 		return nil, fail(n, err)
 	}
-	return e.Kind, nil
+	k, _, err := x.tx.EntityKind(id)
+	return k, fail(n, err)
 }
 
 // tick calls the Interrupt hook every so often.

@@ -16,7 +16,7 @@ throughout version 1.
 
 | What | The promise |
 |---|---|
-| The data directory | Any 1.x reads a data directory written by an earlier 1.x. If a minor release ever needs to change how data is stored, the CHANGELOG says so, the change happens when the server first opens the directory, and earlier versions then refuse it with a clear message rather than misreading it. Take a backup before upgrading. |
+| The data directory | Any 1.x reads a data directory written by an earlier 1.x. If a minor release ever needs to change how data is stored, the CHANGELOG says so, the change happens when the server first opens the directory or first stores data that needs it, and earlier versions then refuse it with a clear message rather than misreading it. Take a backup before upgrading. |
 | Backups (`backup database`) | Any 1.x restores a backup made by any earlier 1.x. |
 | Exports (`export database`, `export security`) | Any 1.x imports an export made by any earlier 1.x, in either format (JSON Lines or native). An export is also the way to move data to a later major version. |
 
