@@ -512,6 +512,8 @@ p ~mentions~> x.title            // ending at a field
 - The kind after an arrow is optional. Leaving it out matches any kind.
 - **Multi-hop paths never visit the same entity twice** (no cycles).
 - `follow` and `match` can bind the whole path: `| follow path pth = p ~knows*1..3~> f`, then `len(pth)` and `nodes(pth)`.
+- **Each path is a row:** a multi-hop pattern gives one row per path, so an entity that several paths reach comes back several times. In a well-connected graph the paths multiply with every hop.
+- **Shortest paths:** `follow shortest p ~knows*~> f` instead reaches each node once, nearest first, by a shortest path, so it answers "everything reachable" and "how far" at a cost that grows with the graph, not with its paths. `| follow shortest path pth = p ~knows*~> f` binds that path; `| match shortest path pth = a ~knows*~> b` finds one between two bound variables, and gives no row when there is none. Where several paths are equally short, one is chosen. It applies to the pattern's multi-hop steps, and needs at least one. `*` has no limit here (`max_depth` doesn't apply); `*2..3` keeps the nodes whose shortest path has 2 to 3 hops. The start itself is never reached. `shortest` is a contextual word.
 - **Relations to fields:** a node without a field stands for an entity, so `p ~mentions~> x` doesn't match relations that lead to a field; `p ~mentions~> x.title` does. A query whose node reached only fields gets a warning that says so.
 - **`follow` vs `match`:** `follow` can only add new variables at the end of a pattern. `match` can connect variables that are already bound and so check whole shapes (triangles, shared neighbours).
 
@@ -950,7 +952,7 @@ source         = kind_var { "," kind_var } [ "in" expr ]
 kind_var       = [ ident ] ident ;                      (* [Kind] variable *)
 
 step           = "where" expr
-               | "follow" [ "path" ident "=" ] pattern
+               | "follow" [ "shortest" ] [ "path" ident "=" ] pattern
                | "match"  [ "path" ident "=" ] pattern
                | "let" ident "=" expr
                | "group" "by" expr "as" ident { "," expr "as" ident }

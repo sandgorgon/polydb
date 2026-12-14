@@ -1590,6 +1590,10 @@ func (p *parser) step() (Step, error) {
 	case t.Is("follow") || t.Is("match"):
 		p.advance()
 		f := &Follow{At: at, Match: t.Text == "match"}
+		if next := p.peekTok(1); p.tok().IsWord("shortest") && !next.Is("~") && !next.Is("<~") && !next.Is(".") {
+			p.advance() // not a variable named shortest
+			f.Shortest = true
+		}
 		if p.acceptWord("path") {
 			if f.PathVar, err = p.name("a path variable"); err != nil {
 				return nil, err

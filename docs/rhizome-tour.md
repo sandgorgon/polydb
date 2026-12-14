@@ -273,6 +273,26 @@ find @ana as p
   | show f.name, len(route) as steps;
 ```
 
+That gives a row for every *path*, so someone Ana can reach in two ways
+comes back twice. To get each person once, by a shortest path, write
+`follow shortest`. It has no limit on the number of steps, and stays fast
+in large, well-connected graphs:
+
+```rhizome
+find @ana as p
+  | follow shortest path route = p ~knows*~> Person f
+  | show f.name, len(route) as steps;
+```
+
+Between two people you already have, use `match shortest`:
+
+```rhizome
+find Person a, Person b
+  | where a.email = "ana@x.io" and b.email = "dan@x.io"
+  | match shortest path route = a ~knows*~> b
+  | show nodes(route);
+```
+
 `follow` adds new variables. To check a shape between variables you
 already have, use `match`. Colleagues of Ana's (people at the same
 company):

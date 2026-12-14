@@ -503,9 +503,10 @@ type Where struct {
 // Follow is a follow or match step (Match true).
 type Follow struct {
 	At
-	Match   bool
-	PathVar string
-	Pattern *Pattern
+	Match    bool
+	Shortest bool // multi-hop steps reach each node once, by a shortest path
+	PathVar  string
+	Pattern  *Pattern
 }
 
 type Let struct {
@@ -613,7 +614,7 @@ type Edge struct {
 	Var      string
 	Props    *MapLit // property filter or relate properties
 	HasDepth bool
-	Min, Max int // with HasDepth; Max -1 means up to max_depth
+	Min, Max int // with HasDepth; Max -1 means up to max_depth, or no limit in a shortest step
 }
 
 // ===== Expressions =====

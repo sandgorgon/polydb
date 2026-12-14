@@ -1,6 +1,8 @@
 package lang
 
 import (
+	"slices"
+
 	"github.com/sandgorgon/polydb/internal/model"
 	"github.com/sandgorgon/polydb/value"
 )
@@ -298,6 +300,18 @@ func (c *checker) follow(st *Follow, sc *scope) error {
 		return errAt(st.P, "syntax", "%s works on rows, not groups", verb)
 	}
 	pt := st.Pattern
+	if st.Shortest {
+		if first := pt.Nodes[0]; st.Match && st.PathVar == "" && first.Var != "" && first.Kind == "" && c.isKindName("shortest") {
+			if _, bound := sc.lookup(first.Var); !bound {
+				// match shortest x ~…~> y, with a kind named shortest:
+				// what it meant before shortest was a word here.
+				first.Kind, st.Shortest = "shortest", false
+			}
+		}
+	}
+	if st.Shortest && !slices.ContainsFunc(pt.Edges, func(e *Edge) bool { return e.HasDepth }) {
+		return errAt(st.P, "syntax", "shortest needs a multi-hop step, such as ~knows*~>")
+	}
 	shared := false
 	for i, n := range pt.Nodes {
 		bound, err := c.pnode(n, sc, i == 0, st.Match, verb)

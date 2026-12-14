@@ -9,6 +9,7 @@ import "fmt"
 type Budget struct {
 	Max          int64
 	loaded, held int64
+	reserved     int64 // Reserve
 }
 
 // NewBudget returns a budget of max bytes (≤ 0: no limit).
@@ -19,11 +20,13 @@ func (b *Budget) Used() int64 {
 	if b == nil {
 		return 0
 	}
-	return b.loaded + b.held
+	return b.loaded + b.held + b.reserved
 }
 
 // over reports whether n more bytes would pass Max.
-func (b *Budget) over(n int64) bool { return b != nil && b.Max > 0 && b.loaded+b.held+n > b.Max }
+func (b *Budget) over(n int64) bool {
+	return b != nil && b.Max > 0 && b.loaded+b.held+b.reserved+n > b.Max
+}
 
 // Load counts n bytes of a large value loaded for the rest of the
 // statement, or fails if that would pass Max.
@@ -44,9 +47,30 @@ func (b *Budget) Hold(n int64) error {
 	if b == nil {
 		return nil
 	}
-	if b.Max > 0 && b.loaded+n > b.Max {
+	if b.Max > 0 && b.loaded+b.reserved+n > b.Max {
 		return fmt.Errorf("the statement's rows would take more than its limit of %d bytes (max_memory); add a limit, a narrower where, or raise max_memory", b.Max)
 	}
 	b.held = n
 	return nil
+}
+
+// Reserve counts n bytes a step works with besides rows (a set of nodes
+// visited, a join's table, running totals), until Release, or fails if
+// that would pass Max.
+func (b *Budget) Reserve(n int64) error {
+	if b == nil {
+		return nil
+	}
+	if b.over(n) {
+		return fmt.Errorf("the statement would need more than its limit of %d bytes to work in (max_memory); add a narrower where, or raise max_memory", b.Max)
+	}
+	b.reserved += n
+	return nil
+}
+
+// Release gives back n reserved bytes.
+func (b *Budget) Release(n int64) {
+	if b != nil {
+		b.reserved -= n
+	}
 }

@@ -3,7 +3,15 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
-## 1.1.1 (unreleased)
+## Unreleased
+
+### Added
+
+- **Shortest paths and reachability.** `follow shortest p ~knows*~> f`
+  reaches each node once, nearest first, by a shortest path, instead of
+  giving a row for every path; `follow shortest path r = …` binds the
+  path, and `match shortest path r = a ~knows*~> b` finds one between two
+  variables. `*` has no depth limit here.
 
 ### Fixed
 

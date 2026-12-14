@@ -644,6 +644,9 @@ func (f *formatter) step(s Step) {
 		} else {
 			f.w("follow ")
 		}
+		if s.Shortest {
+			f.w("shortest ")
+		}
 		if s.PathVar != "" {
 			f.w("path ")
 			f.name(s.PathVar)

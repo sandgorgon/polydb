@@ -853,7 +853,13 @@ func (x *executor) walk(st *lang.Follow, i int, cur value.ID, r prow, path []val
 	if err != nil {
 		return err
 	}
-	return x.hops(e, cur, props, func(end value.ID, seg []value.Value, rel value.ID) error {
+	hops := x.hops
+	if st.Shortest && e.HasDepth {
+		hops = func(e *lang.Edge, cur value.ID, props map[string]value.Value, fn func(value.ID, []value.Value, value.ID) error) error {
+			return x.reach(e, next, cur, props, r, st.PathVar != "", fn)
+		}
+	}
+	return hops(e, cur, props, func(end value.ID, seg []value.Value, rel value.ID) error {
 		nr, ok, err := x.nodeMatches(next, end, r)
 		if err != nil || !ok {
 			return err
@@ -927,13 +933,7 @@ func (x *executor) hops(e *lang.Edge, cur value.ID, props map[string]value.Value
 			if e.Var != "" {
 				x.graph.keepRelation(rel) // later steps read its properties
 			}
-			other := rel.To
-			switch {
-			case e.Dir == lang.DirIn:
-				other = rel.From
-			case e.Dir == lang.DirEither && rel.To == node:
-				other = rel.From
-			}
+			other := otherEnd(e, rel, node)
 			if visited[other] {
 				continue
 			}
@@ -947,6 +947,104 @@ func (x *executor) hops(e *lang.Edge, cur value.ID, props map[string]value.Value
 		return nil
 	}
 	return step(cur, 0, nil, value.ID{})
+}
+
+// visitBytes estimates what reach holds for a node it visited.
+const visitBytes = 96
+
+// reach is hops for a shortest step: it calls fn once for every node
+// reachable from cur along e, nearest first, with a shortest path to it
+// when wantPath. A step without a maximum depth goes as far as the graph
+// does, since each node is visited once. When next is a node already
+// known, the search ends at it.
+func (x *executor) reach(e *lang.Edge, next *lang.PNode, cur value.ID, props map[string]value.Value, r prow, wantPath bool,
+	fn func(end value.ID, seg []value.Value, rel value.ID) error) error {
+	want, known, err := x.knownNode(next, r)
+	if err != nil || known && want == nil {
+		return err
+	}
+	type from struct{ node, rel value.ID }
+	visited := map[value.ID]from{cur: {}}
+	var reserved int64
+	defer func() { x.budget.Release(reserved) }()
+	seg := func(depth int, n value.ID) []value.Value {
+		if !wantPath {
+			return nil
+		}
+		out := make([]value.Value, 2*depth)
+		for i := len(out) - 2; i >= 0; i -= 2 {
+			f := visited[n]
+			out[i], out[i+1] = f.rel, x.pathNode(n)
+			n = f.node
+		}
+		return out
+	}
+	level := []value.ID{cur}
+	for depth := 1; len(level) > 0 && (e.Max < 0 || depth <= e.Max); depth++ {
+		var found []value.ID
+		for _, node := range level {
+			rels, err := x.edgeRelations(e, node, props != nil)
+			if err != nil {
+				return err
+			}
+			for _, rel := range rels {
+				if err := x.tick(e); err != nil {
+					return err
+				}
+				if !propsMatch(rel, props) {
+					continue
+				}
+				other := otherEnd(e, rel, node)
+				if _, seen := visited[other]; seen {
+					continue
+				}
+				if len(visited)%1024 == 0 {
+					if err := x.budget.Reserve(1024 * visitBytes); err != nil {
+						return errAt(e, "limit", "%v", err)
+					}
+					reserved += 1024 * visitBytes
+				}
+				visited[other] = from{node, rel.ID}
+				found = append(found, other)
+				if depth < e.Min || want != nil && *want != other {
+					continue
+				}
+				if err := fn(other, seg(depth, other), rel.ID); err != nil || want != nil {
+					return err
+				}
+			}
+		}
+		level = found
+	}
+	return nil
+}
+
+// knownNode returns the node a pattern node stands for when it is bound
+// already: known, with a nil ID when it stands for nothing.
+func (x *executor) knownNode(pn *lang.PNode, r prow) (*value.ID, bool, error) {
+	v, known := r.vars[pn.Var]
+	switch {
+	case pn.Handle != "":
+		v, known = x.handleValue(pn.Handle)
+	case pn.ID != nil:
+		v, known = *pn.ID, true
+	}
+	if !known {
+		return nil, false, nil
+	}
+	id, ok, err := x.nodeOf(pn, v, pn.Field)
+	if err != nil || !ok {
+		return nil, true, err
+	}
+	return &id, true, nil
+}
+
+// otherEnd returns the end of rel that e leads to from node.
+func otherEnd(e *lang.Edge, rel *model.Relation, node value.ID) value.ID {
+	if e.Dir == lang.DirIn || e.Dir == lang.DirEither && rel.To == node {
+		return rel.From
+	}
+	return rel.To
 }
 
 // edgeRelations lists the relations of an edge's types touching node in
