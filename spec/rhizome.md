@@ -168,7 +168,7 @@ Queries can't span databases in v1.
 | Limit | Default | Enforced |
 |---|---|---|
 | statement time (`--statement-timeout`) | none | the session's `timeout` starts at it; a session may lower it, only a server admin raise it or set `0s` |
-| statement memory (`--max-memory`) | 1 GiB | the session's `max_memory` starts at it, with the same rule. It counts the rows a statement's steps hold (for `sort`, `group by`, `distinct`, its result, and as a source binds them, so a runaway cross product stops early) and the large values it loads (types.md §13.1) |
+| statement memory (`--max-memory`) | 1 GiB | the session's `max_memory` starts at it, with the same rule. It counts the rows a statement's steps hold (for `sort`, `group by`, `distinct`, its result, and as a source binds them, so a runaway cross product stops early; rows that are only counted or totalled are not held, so `statement-timeout` is what bounds those) and the large values it loads (types.md §13.1) |
 | connections (`--max-connections`) | 1,000 | logged-in connections; server admins may go past it so they can always get in. Connections still logging in are bounded the same way |
 | connections per user (`--max-user-connections`) | 100 | each user |
 | open transactions (`--max-transactions`) | 16 | per session |
@@ -177,7 +177,7 @@ Queries can't span databases in v1.
 
 Going over a limit fails the statement, upload or login with `limit` (or `permission`, for a session trying to raise one); a request option (protocol.md §6) follows the same rules as `set`. `show limits` lists this session's settings and the server's limits. A negative value given to the server means no limit.
 
-**Backups.** `backup database` writes the database as of one commit to a directory, while it keeps taking reads and writes: the key-value store's latest data written as compacted files, the blob segments copied, and a `BACKUP` file listing every file with its SHA-256, written last. History versions are data, so they are in the backup; users, roles and grants are server-wide and aren't. It returns the path, keys, files and bytes. `restore database` creates a new database from a backup, checking every file as it copies it; it never replaces an existing database (drop it first, or restore under another name and switch). Paths are directories relative to the server's backup directory (`polydb serve --backup-dir`, default `<data-dir>/backups`); a backup's directory must not exist yet. On a stopped server, `polydb restore [--database name] dir` does the same from any directory. Embedded programs call `DB.Backup` and `Engine.RestoreDatabase` with any path.
+**Backups.** `backup database` writes the database as of one commit to a directory, while it keeps taking reads and writes: the key-value store's latest data written as compacted files, the blob segments copied, and a `BACKUP` file listing every file with its SHA-256, written last. History versions are data, so they are in the backup; users, roles and grants are server-wide and aren't. It returns the path, keys, files and bytes. `restore database` creates a new database from a backup, checking every file as it copies it; it never replaces an existing database (drop it first, or restore under another name and switch). Paths are directories relative to the server's backup directory (`polydb serve --backup-dir`, default `<data-dir>/backups`); a backup's directory must not exist yet. On a stopped server, `polydb restore [--database name] dir` does the same from any directory. Embedded programs call `DB.Backup` and `Engine.RestoreDatabase` with any path. A backup records the first format that can hold its data (types.md §13.2), and a version that doesn't read that format refuses to restore it.
 
 **Export and import.** An export is a portable copy, read and written a record at a time, so neither side holds it in memory:
 
@@ -444,7 +444,7 @@ pop @worker.jobs wait 30s;                         // waits up to 30s for an ite
   - Not allowed inside a transaction.
   - The maximum wait is a server setting (default 15 minutes).
   - The wait can be cancelled by the client (protocol.md §12).
-`peek`, `len` and reading in pop order are functions (§8.4), so they can be used in queries without changing the queue.
+`peek`, `len` and reading in pop order are functions (§8.4), so they can be used in queries without changing the queue. `peek` and `len` don't read the rest of a large queue (types.md §13.2).
 
 ### 6.6 Data changes inside pipelines
 

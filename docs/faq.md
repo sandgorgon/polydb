@@ -159,6 +159,23 @@ streamed in and out, never loaded whole, unless a query works on their
 content (`upper(p.text)`), which counts against the statement's memory
 limit.
 
+### How big can a queue, set or map be?
+
+Adding, removing or changing one item takes the same time with ten items
+or a hundred thousand, and so do `len(p.jobs)`, `peek(p.jobs)`,
+`p.scores["ana"]` and `"x" in p.tags`. Three things still take time in
+proportion to the size:
+
+- Reading it whole, as `show p.jobs` or `find Person p` does.
+- A `check` that mentions the field, which reads it on every change. To
+  limit a queue, use `queue.fifo<T, max 5000>` instead of a check.
+- `history` on the field or its kind, which keeps a full copy for every
+  change.
+
+Lists are always stored whole, so use a queue or a set for something
+that grows one item at a time. If the items have fields of their own or
+you search them, make them entities with a relation instead.
+
 ### How does my application know which version of its data a database has?
 
 Keep the version in the database's metadata, and read it when the
