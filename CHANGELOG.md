@@ -60,6 +60,9 @@ directory. Text indexes are as in 1.1.
   task through an index (`find Task t | where t.status = "pending" |
   limit 1 | update …`) went from 45 a second to 5,700 with 100,000
   pending, and no longer slows down as tasks are done.
+- **Scripts that bind many `@handles` are fast.** Each statement copied
+  all the session's handles; now it doesn't. Creating and relating
+  10,000 entities with a handle each went from 29 s to 0.3 s.
 - **`limit` and `sort … limit` stop earlier**: a lookup that gives every
   key of an index a value, and a scan, read only as many entries as the
   limit needs, and rows that tie on the sort key aren't all read.

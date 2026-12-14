@@ -41,9 +41,13 @@ var DefaultSettings = Settings{MaxDepth: 10}
 // Context is what a statement runs with.
 type Context struct {
 	Tx *engine.Tx
-	// Handles are the session's handles. Statements that bind handles
-	// (create @x, relate … as @x, bind) add to it.
-	Handles  map[string]Handle
+	// Handles are handles the statement may use. Statements that bind
+	// handles (create @x, relate … as @x, bind) add to it.
+	Handles map[string]Handle
+	// Outer are more handles it may use, for names not in Handles: the
+	// first map that has a name decides. They aren't changed, so a session
+	// needn't copy all its handles for each statement.
+	Outer    []map[string]Handle
 	Params   map[string]value.Value
 	Settings Settings
 	// Wait, if set, runs pop … wait outside the transaction. Without it,
@@ -282,12 +286,30 @@ func (x *executor) tick(n lang.Node) error {
 	return fail(n, x.ctx.Interrupt())
 }
 
+// Handle returns the handle of that name.
+func (ctx *Context) Handle(name string) (Handle, bool) {
+	h, ok := ctx.Handles[name]
+	for i := 0; !ok && i < len(ctx.Outer); i++ {
+		h, ok = ctx.Outer[i][name]
+	}
+	return h, ok
+}
+
+// HandleNames returns the names of all handles.
+func (ctx *Context) HandleNames() []string {
+	names := slices.Collect(maps.Keys(ctx.Handles))
+	for _, m := range ctx.Outer {
+		names = slices.AppendSeq(names, maps.Keys(m))
+	}
+	return names
+}
+
 // env builds the checker's view of the session.
 func (ctx *Context) env() *lang.Env {
 	cat := ctx.Tx.Catalog()
 	env := &lang.Env{Catalog: cat, Params: ctx.Params}
 	env.LookupHandle = func(name string) (lang.Static, bool) {
-		h, ok := ctx.Handles[name]
+		h, ok := ctx.Handle(name)
 		if !ok {
 			return lang.Static{}, false
 		}
@@ -307,16 +329,14 @@ func (ctx *Context) env() *lang.Env {
 		}
 		return st, true
 	}
-	env.HandleNames = func() []string { return slices.Collect(maps.Keys(ctx.Handles)) }
+	env.HandleNames = ctx.HandleNames
 	return env
 }
 
-// handleValues returns the handles as the evaluator sees them: entities
-// as refs, others as IDs.
 // handleValue is what a handle evaluates to: a ref for an entity, an ID
 // for a relation.
 func (x *executor) handleValue(name string) (value.Value, bool) {
-	h, ok := x.ctx.Handles[name]
+	h, ok := x.ctx.Handle(name)
 	if !ok {
 		return nil, false
 	}

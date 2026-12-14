@@ -2,7 +2,6 @@ package session
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -274,7 +273,7 @@ func (s *env) targetID(qc *query.Context, e lang.Expr) (value.ID, error) {
 	var v value.Value
 	switch e := e.(type) {
 	case *lang.HandleRef:
-		h, ok := qc.Handles[e.Name]
+		h, ok := qc.Handle(e.Name)
 		if !ok {
 			return value.ID{}, sessionErr(e, "not_found", "no handle @%s", e.Name)
 		}
@@ -405,7 +404,7 @@ func failAt(st lang.Node, err error) error {
 func envOf(qc *query.Context) *lang.Env {
 	env := &lang.Env{Catalog: qc.Tx.Catalog(), Params: qc.Params}
 	env.LookupHandle = func(n string) (lang.Static, bool) {
-		h, ok := qc.Handles[n]
+		h, ok := qc.Handle(n)
 		if !ok {
 			return lang.Static{}, false
 		}
@@ -414,7 +413,7 @@ func envOf(qc *query.Context) *lang.Env {
 		}
 		return lang.Static{Form: lang.FormEntity}, true
 	}
-	env.HandleNames = func() []string { return slices.Collect(maps.Keys(qc.Handles)) }
+	env.HandleNames = qc.HandleNames
 	return env
 }
 

@@ -93,7 +93,7 @@ func (x *executor) runRule(r *model.Rule) (engine.RuleRun, error) {
 		return engine.RuleRun{}, &engine.Error{Code: engine.CodeInternal, Msg: "its stored text isn't a query"}
 	}
 	ctx := *x.ctx
-	ctx.Handles, ctx.Trace, ctx.Planned = map[string]Handle{}, nil, nil
+	ctx.Handles, ctx.Outer, ctx.Trace, ctx.Planned = map[string]Handle{}, nil, nil, nil
 	info, err := lang.CheckRule(ctx.env(), pl)
 	if err != nil {
 		return engine.RuleRun{}, err

@@ -272,11 +272,7 @@ func (s *env) dryRun(qc *query.Context, st lang.Stmt) (*query.Result, error) {
 	sc := *qc
 	sc.Tx = scratch
 	sc.Wait = nil
-	handles := map[string]query.Handle{}
-	for k, v := range qc.Handles {
-		handles[k] = v
-	}
-	sc.Handles = handles
+	sc.Handles = maps.Clone(qc.Handles) // what it binds is dropped too
 	r := table("step", "detail")
 	if del, ok := st.(*lang.Delete); ok {
 		if err := describeDelete(r, &sc, del); err != nil {
@@ -302,7 +298,7 @@ func describeDelete(r *query.Result, qc *query.Context, st *lang.Delete) error {
 	var id value.ID
 	switch t := st.Target.(type) {
 	case *lang.HandleRef:
-		h, ok := qc.Handles[t.Name]
+		h, ok := qc.Handle(t.Name)
 		if !ok {
 			return nil // the executor reports it
 		}

@@ -33,7 +33,7 @@ type Session struct {
 
 	mu       sync.Mutex
 	db       *engine.DB
-	handles  map[string]query.Handle
+	handles  *handles
 	settings query.Settings
 	txns     map[value.ID]*Txn
 	cur      *Txn // the transaction Exec and ExecStmt continue in
@@ -62,7 +62,7 @@ type Txn struct {
 	ID      value.ID
 	db      *engine.DB
 	tx      *engine.Tx
-	handles map[string]query.Handle // handles bound inside it
+	handles *handles // handles bound inside it
 	aborted error
 	busy    bool
 	used    time.Time
@@ -76,7 +76,7 @@ func New(eng *engine.Engine, user string) *Session {
 	lim := eng.Limits()
 	settings.MaxMemory = engine.Of(lim.MaxMemory)
 	settings.Timeout = max(lim.StatementTimeout, 0)
-	return &Session{eng: eng, user: user, ids: value.NewIDGenerator(0), handles: map[string]query.Handle{},
+	return &Session{eng: eng, user: user, ids: value.NewIDGenerator(0), handles: newHandles(),
 		settings: settings, txns: map[value.ID]*Txn{}, prepared: map[int64]lang.Stmt{}}
 }
 
@@ -115,7 +115,7 @@ func (s *Session) Settings() query.Settings {
 func (s *Session) Handles() map[string]query.Handle {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return maps.Clone(s.handles)
+	return maps.Clone(s.handles.m)
 }
 
 // Close ends the session, rolling back every open transaction.
@@ -355,7 +355,7 @@ func (r *Request) end(committed bool) {
 	}
 	s.mu.Lock()
 	if committed && s.db == t.db {
-		maps.Copy(s.handles, t.handles)
+		s.handles = s.handles.with(t.handles.m)
 	}
 	delete(s.txns, t.ID)
 	s.mu.Unlock()
@@ -428,7 +428,7 @@ func (r *Request) exec(ctx context.Context, st lang.Stmt, params map[string]valu
 		}
 		s.mu.Lock()
 		if s.db != nil && s.db.Name() == st.Name {
-			s.db, s.handles = nil, map[string]query.Handle{}
+			s.db, s.handles = nil, newHandles()
 		}
 		s.mu.Unlock()
 		return &query.Result{}, nil
@@ -445,7 +445,7 @@ func (r *Request) exec(ctx context.Context, st lang.Stmt, params map[string]valu
 		}
 		s.mu.Lock()
 		if s.db != db {
-			s.handles = map[string]query.Handle{} // handles name entities of one database
+			s.handles = newHandles() // handles name entities of one database
 		}
 		s.db = db
 		s.mu.Unlock()
@@ -479,7 +479,7 @@ func (r *Request) exec(ctx context.Context, st lang.Stmt, params map[string]valu
 			return nil, sessionErr(st, "limit", "this session has %d transactions open, its limit: commit or roll back one first", open)
 		}
 		t := &Txn{ID: s.ids.New(), db: db, tx: db.Begin(engine.TxOptions{ReadOnly: st.ReadOnly, User: s.user}),
-			handles: map[string]query.Handle{}, busy: true, used: time.Now()}
+			handles: newHandles(), busy: true, used: time.Now()}
 		s.mu.Lock()
 		s.txns[t.ID] = t
 		s.mu.Unlock()
@@ -639,16 +639,15 @@ func (r *Request) inTx(ctx context.Context, st lang.Stmt, params map[string]valu
 	}
 	run := &statement{r: r, db: db, st: st, params: params, settings: settings}
 	if r.txn != nil {
-		s.mu.Lock()
-		base := maps.Clone(s.handles)
-		maps.Copy(base, r.txn.handles)
-		s.mu.Unlock()
-		res, bound, err := run.in(ctx, r.txn.tx, base)
+		view := s.view(r.txn)
+		defer view.release()
+		res, bound, err := run.in(ctx, r.txn.tx, view)
 		if err != nil {
 			return nil, err
 		}
+		view.release()
 		s.mu.Lock()
-		maps.Copy(r.txn.handles, bound)
+		r.txn.handles = r.txn.handles.with(bound)
 		s.mu.Unlock()
 		return res, nil
 	}
@@ -665,14 +664,14 @@ type statement struct {
 	waited   bool // a pop … wait committed on its own, so it can't run again
 }
 
-// in runs the statement in tx. It sees the handles in base, and returns
+// in runs the statement in tx. It sees the handles in view, and returns
 // the ones it binds, which are kept if its transaction commits.
-func (x *statement) in(ctx context.Context, tx *engine.Tx, base map[string]query.Handle) (*query.Result, map[string]query.Handle, error) {
+func (x *statement) in(ctx context.Context, tx *engine.Tx, view *handleView) (*query.Result, map[string]query.Handle, error) {
 	r, s := x.r, x.r.s
-	view := maps.Clone(base)
+	bound := map[string]query.Handle{}
 	e := r.env(x.db)
 	qc := &query.Context{
-		Tx: tx, Handles: view, Params: x.params, Settings: x.settings,
+		Tx: tx, Handles: bound, Outer: view.maps(), Params: x.params, Settings: x.settings,
 		Interrupt:   func() error { return interrupted(ctx, x.settings.Timeout) },
 		Access:      e.access(),
 		LazyResults: r.LazyResults,
@@ -693,12 +692,6 @@ func (x *statement) in(ctx context.Context, tx *engine.Tx, base map[string]query
 	if err != nil {
 		return nil, nil, err
 	}
-	bound := map[string]query.Handle{}
-	for k, v := range view {
-		if old, ok := base[k]; !ok || old != v {
-			bound[k] = v
-		}
-	}
 	return res, bound, nil
 }
 
@@ -716,9 +709,8 @@ const (
 // auto runs the statement in its own transaction.
 func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 	s := x.r.s
-	s.mu.Lock()
-	base := maps.Clone(s.handles)
-	s.mu.Unlock()
+	view := s.view(nil)
+	defer view.release()
 	opts := engine.TxOptions{ReadOnly: readOnly(x.st), User: s.user}
 	again := !opts.ReadOnly && changesData(x.st)
 	start := time.Now()
@@ -736,7 +728,7 @@ func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 		} else {
 			tx = x.db.Begin(opts)
 		}
-		res, bound, err := x.in(ctx, tx, base)
+		res, bound, err := x.in(ctx, tx, view)
 		if err != nil {
 			tx.Rollback()
 			// The error may rest on a commit that isn't durable yet.
@@ -753,9 +745,10 @@ func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 		turn = nil
 		err = tx.CommitOrdered(ordered)
 		if err == nil {
+			view.release()
 			s.mu.Lock()
 			if s.db == x.db {
-				maps.Copy(s.handles, bound)
+				s.handles = s.handles.with(bound)
 			}
 			s.mu.Unlock()
 			return res, nil
