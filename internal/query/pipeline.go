@@ -222,6 +222,9 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 					rows = append(rows, prow{vars: vars})
 				}
 			}
+		case *lang.Infer:
+			err = x.infer(st, rows)
+			rows = nil
 		case *lang.DataStep:
 			var n int
 			rows, n, dataOnly, err = x.dataStep(st, rows)

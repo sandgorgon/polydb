@@ -138,6 +138,32 @@ type DefineIndex struct {
 	Keys   []IndexKey
 }
 
+// DefineRule is "define rule name as query", whose last step is an Infer,
+// or with Replace "alter rule name as query".
+type DefineRule struct {
+	At
+	Name    string
+	Doc     *string
+	Query   *Pipeline
+	Replace bool
+}
+
+// RunRules is "run rule name", or "run rules" when Name is empty.
+type RunRules struct {
+	At
+	Name string
+}
+
+// Infer is the last step of a rule: each row gives a relation.
+type Infer struct {
+	At
+	Relate *Relate
+}
+
+func (*DefineRule) stmt() {}
+func (*RunRules) stmt()   {}
+func (*Infer) step()      {}
+
 // IndexKey is a field, optionally followed by a constant doc path.
 type IndexKey struct {
 	Field string

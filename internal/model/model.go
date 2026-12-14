@@ -59,6 +59,18 @@ type Relation struct {
 	From  value.ID
 	To    value.ID
 	Props value.Map // map<text, any>; empty if none
+	Rule  value.ID  // the rule that inferred it, zero if none
+}
+
+// Rule is an inference rule (spec/rhizome.md §5.5): a query whose rows
+// become relations each time it runs.
+type Rule struct {
+	ID     value.ID
+	Name   string
+	Doc    string
+	Query  string   // find … | infer …, as Rhizome text
+	Infers string   // the relation type it infers
+	Reads  []string // the relation types its query reads
 }
 
 // NodeKind says what an ID names.

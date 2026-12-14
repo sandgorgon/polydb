@@ -66,6 +66,9 @@ func definitions(cat *catalog.Catalog) []string {
 	for _, ix := range cat.Indexes() {
 		add(indexStmt(cat, ix))
 	}
+	for _, r := range cat.Rules() {
+		out = append(out, ruleDef(r))
+	}
 	return out
 }
 
@@ -215,10 +218,23 @@ func canonical(cat *catalog.Catalog, what, name string) (string, bool) {
 		if rt, ok := cat.RelationType(name); ok && rt.Defined {
 			return lang.Format(relationStmt(cat, rt)), true
 		}
+	case "rule":
+		if r, ok := cat.Rule(name); ok {
+			return ruleDef(r), true
+		}
 	case "index":
 		if ix, ok := cat.Index(name); ok {
 			return lang.Format(indexStmt(cat, ix)), true
 		}
 	}
 	return "", false
+}
+
+// ruleDef returns a rule's definition. Its query is kept as text.
+func ruleDef(r *model.Rule) string {
+	doc := ""
+	if r.Doc != "" {
+		doc = " " + value.MustText(r.Doc).String()
+	}
+	return "define rule " + lang.FormatExpr(&lang.NameRef{Name: r.Name}) + doc + " as " + r.Query
 }

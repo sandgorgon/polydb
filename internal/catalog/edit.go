@@ -3,6 +3,7 @@ package catalog
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/sandgorgon/polydb/internal/keys"
 	"github.com/sandgorgon/polydb/internal/model"
@@ -35,6 +36,7 @@ func (c *Catalog) Edit(ids *value.IDGenerator) *Edit {
 		relations: c.relations.clone(),
 		formats:   c.formats.clone(),
 		indexes:   c.indexes.clone(),
+		rules:     c.rules.clone(),
 		derived:   c.derived,
 	}
 	return &Edit{c: n, ids: ids, dirty: map[defKey]bool{}}
@@ -478,6 +480,60 @@ func (e *Edit) DropIndex(name string) error {
 	return nil
 }
 
+// --- rules ---
+
+// DefineRule adds an inference rule and returns its ID. With replace it
+// changes the one of that name instead, which keeps its ID.
+func (e *Edit) DefineRule(r model.Rule, replace bool) (value.ID, error) {
+	if err := value.ValidateName("rule", r.Name); err != nil {
+		return value.ID{}, err
+	}
+	old, ok := e.c.rules.get(r.Name)
+	switch {
+	case ok && !replace:
+		return value.ID{}, fmt.Errorf("rule %s already exists; change it with alter rule %s as …", r.Name, r.Name)
+	case !ok && replace:
+		return value.ID{}, fmt.Errorf("no rule %s", r.Name)
+	case ok:
+		r.ID = old.ID
+	default:
+		r.ID = e.ids.New()
+	}
+	if slices.Contains(r.Reads, r.Infers) {
+		return value.ID{}, fmt.Errorf("rule %s reads the %s relations it infers; follow several steps with ~%s*~> in queries, or infer another type", r.Name, r.Infers, r.Infers)
+	}
+	all := []*model.Rule{&r}
+	for id, o := range e.c.rules.byID {
+		if id != r.ID {
+			all = append(all, o)
+		}
+	}
+	if _, cycle := ordered(all); cycle != nil {
+		names := make([]string, len(cycle))
+		for i, o := range cycle {
+			names[i] = o.Name
+		}
+		slices.Sort(names)
+		return value.ID{}, fmt.Errorf("rules %s would wait for each other: each reads what another infers", strings.Join(names, ", "))
+	}
+	e.c.rules.byID[r.ID] = &r
+	e.c.rules.byName[r.Name] = r.ID
+	e.dirty[defKey{defRule, r.ID}] = true
+	return r.ID, nil
+}
+
+// DropRule removes a rule.
+func (e *Edit) DropRule(name string) error {
+	r, ok := e.c.rules.get(name)
+	if !ok {
+		return fmt.Errorf("no rule %s", name)
+	}
+	delete(e.c.rules.byID, r.ID)
+	delete(e.c.rules.byName, name)
+	e.dirty[defKey{defRule, r.ID}] = true
+	return nil
+}
+
 // --- commit ---
 
 // Writer receives the stored form of catalog changes: a storage.Batch or a
@@ -513,6 +569,10 @@ func (e *Edit) Commit(b Writer) (*Catalog, error) {
 		case defIndex:
 			if d, ok := c.indexes.byID[dk.id]; ok {
 				rec = encodeIndex(d)
+			}
+		case defRule:
+			if d, ok := c.rules.byID[dk.id]; ok {
+				rec = encodeRule(d)
 			}
 		}
 		if err != nil {

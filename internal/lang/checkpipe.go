@@ -38,7 +38,18 @@ func (c *checker) pipeline(pl *Pipeline) ([]Column, error) {
 				return nil, errAt(st.Position(), "syntax", "a query inside an expression only reads; it can't change data or bind handles")
 			}
 		}
+		if c.rule {
+			switch st.(type) {
+			case *DataStep, *Bind:
+				return nil, errAt(st.Position(), "syntax", "a rule only reads, and infers relations; it can't change other data or bind handles")
+			}
+		}
 		switch st := st.(type) {
+		case *Infer:
+			if !c.rule || c.outer != nil {
+				return nil, errAt(st.P, "syntax", "infer is the last step of a rule (define rule … as find … | infer …); to add relations once, use relate")
+			}
+			ended, err = "infer", c.relate(st.Relate, sc)
 		case *Where:
 			err = c.cond(st.Cond, sc, "where")
 		case *Follow:
@@ -449,6 +460,12 @@ func (c *checker) pnode(n *PNode, sc *scope, first, match bool, verb string) (bo
 
 func (c *checker) edge(e *Edge, sc *scope, match bool) error {
 	var rt *model.RelationType
+	if c.rule {
+		if e.AnyType {
+			return errAt(e.P, "syntax", "a rule names the relation types it reads, so that rules run in the right order; ~*~ could read the ones it infers")
+		}
+		c.reads(e.Types...)
+	}
 	for _, name := range e.Types {
 		r, ok := c.env.Catalog.RelationType(name)
 		if !ok {

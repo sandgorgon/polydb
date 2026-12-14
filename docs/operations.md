@@ -94,8 +94,8 @@ Permissions say what a user may do:
 |---|---|
 | `read` | queries, `describe`, `history` |
 | `write` | creating, changing and deleting entities |
-| `relate` | creating and removing relations |
-| `define` | defining and changing kinds, relation types, formats and indexes |
+| `relate` | creating and removing relations; with `read`, on the whole database, running rules |
+| `define` | defining and changing kinds, relation types, formats, indexes and rules |
 | `admin` | everything, including users and databases |
 
 They're granted on a whole database or on one kind (written
@@ -267,6 +267,7 @@ administrator can raise them. `show limits` lists them all.
 | `show stats` | the size of a database: entities and relations by kind |
 | `show indexes` | indexes, and the progress of ones being built |
 | `show alters` | the progress of background `alter kind` changes |
+| `show rules` | inference rules, and when each last ran |
 | `show limits` | the limits that apply |
 
 ```rhizome
@@ -292,9 +293,9 @@ after upgrading isn't promised; restore from your backups if needed.
 
 Going back stops being possible once a database holds something the
 older version can't read. Since the version after 1.1, that includes any
-queue, set or map of more than 1,000 items or 64 KiB, and any index on a
-set or list field: the first one written moves the data directory, and backups made from then on, to
-format 2. Version 1.1 then refuses them with `… in format 2, which this
+queue, set or map of more than 1,000 items or 64 KiB, any index on a set
+or list field, and any inference rule: the first one written moves the
+data directory, and backups made from then on, to format 2. Version 1.1 then refuses them with `… in format 2, which this
 version doesn't read`. Only a backup made before the upgrade, or an
 export, brings the data back to 1.1.
 

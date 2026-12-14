@@ -42,6 +42,7 @@ var (
 		"type": value.TypeText,
 		"from": value.TypeID,
 		"to":   value.TypeID,
+		"rule": value.OptionalOf(value.TypeText), // null unless a rule inferred it
 	}
 )
 
@@ -83,6 +84,9 @@ func (c *checker) expr1(e Expr, sc *scope) (Static, error) {
 		return c.handle(e)
 	case *ParamRef:
 		v, ok := c.env.Params[e.Name]
+		if !ok && c.anyParams {
+			return stAny, nil
+		}
 		if !ok {
 			return Static{}, errAt(e.P, "not_found", "parameter $%s isn't set", e.Name)
 		}

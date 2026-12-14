@@ -110,6 +110,9 @@ inspecting data. See the [tour](rhizome-tour.md).
 
 **Role.** A named set of permissions that can be given to users.
 
+**Rule.** A named query that works out relations from other data, such
+as who wrote a paper together. `run rule` brings them up to date.
+
 **Session.** One connection's state: the database in use, settings,
 handles and open transactions.
 

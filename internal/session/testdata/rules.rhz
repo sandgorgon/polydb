@@ -1,0 +1,136 @@
+// Inference rules (spec/rhizome.md §5.5).
+
+define kind Person { name: text };
+define kind Paper { title: text, year: int };
+define relation wrote from Person to Paper;
+define relation coauthor from Person to Person { papers: int, since: int?, method: text default "publications" };
+
+create Person @ann { name: "Ann" };
+create Person @bo { name: "Bo" };
+create Person @cy { name: "Cy" };
+create Paper @p1 { title: "One", year: 2001 };
+create Paper @p2 { title: "Two", year: 2010 };
+relate @ann ~wrote~> @p1;
+relate @bo ~wrote~> @p1;
+relate @ann ~wrote~> @p2;
+relate @bo ~wrote~> @p2;
+relate @cy ~wrote~> @p2;
+
+define rule coauthors "People who wrote a paper together" as
+  find Person p
+  | follow p ~wrote~> x <~wrote~ Person q
+  | where p.name < q.name and x.year >= $from
+  | group by p as a, q as b
+  | infer a ~coauthor { papers: count(), since: min(x.year) }~> b;
+
+show rules;
+// => "coauthors" | "coauthor" | null | null | "People who wrote a paper together"
+run rule coauthors;
+// error not_found: rule coauthors: parameter $from isn't set
+alter rule coauthors "Wrote together" as
+  find Person p
+  | follow p ~wrote~> x <~wrote~ Person q
+  | where p.name < q.name
+  | group by p as a, q as b
+  | infer a ~coauthor { papers: count(), since: min(x.year) }~> b;
+
+run rule coauthors;
+// affected: 3
+find Person p | follow p ~coauthor r~> q | sort p.name, q.name | show p.name, q.name, r.papers, r.since, r.method, r::rule;
+// => "Ann" | "Bo" | 2 | 2001 | "publications" | "coauthors"
+// => "Ann" | "Cy" | 1 | 2010 | "publications" | "coauthors"
+// => "Bo" | "Cy" | 1 | 2010 | "publications" | "coauthors"
+
+// Again: nothing to do.
+run rule coauthors;
+// affected: 0
+// What changed, and only that. A relation made by hand stays.
+relate @cy ~coauthor { papers: 0, method: "by hand" }~> @ann;
+relate @cy ~wrote~> @p1;
+unrelate @bo ~wrote~> @p2;
+run rule coauthors;
+// affected: 3
+find Person p | follow p ~coauthor r~> q | sort p.name, q.name | show p.name, q.name, r.papers, r::rule;
+// => "Ann" | "Bo" | 1 | "coauthors"
+// => "Ann" | "Cy" | 2 | "coauthors"
+// => "Bo" | "Cy" | 1 | "coauthors"
+// => "Cy" | "Ann" | 0 | null
+
+// Removing an inferred relation lasts until the rule next runs.
+find Person p | follow p ~coauthor r~> q | where p.name = "Ann" and q.name = "Bo" | unrelate r;
+find Person p | follow p ~coauthor r~> q | where p.name = "Ann" and q.name = "Bo" | show r::rule;
+// => (none)
+run rule coauthors;
+// affected: 1
+
+// Rules that read what others infer run after them.
+define rule circle as find Person p | where exists(p ~coauthor~ x) and degree(p, "coauthor") > 2 | infer p ~`leads`~> @ann;
+// error not_found: no handle @ann
+define rule a_pair as find Person p, Person q | where p.name < q.name and not exists(p ~coauthor~ q) | infer p ~stranger~> q;
+define rule z_first as find Person p | follow p ~wrote~> x | infer x ~byline~> p;
+define kind Team { name: text };
+run rules;
+// affected: 5
+find Paper x | follow x ~byline~> p | sort x.title, p.name | show x.title, p.name;
+// => "One" | "Ann"
+// => "One" | "Bo"
+// => "One" | "Cy"
+// => "Two" | "Ann"
+// => "Two" | "Cy"
+delete @p2;
+run rules;
+// affected: 1
+find Person p | follow p ~coauthor r~> q | where r::rule is not null | sort p.name, q.name | show p.name, q.name, r.papers;
+// => "Ann" | "Bo" | 1
+// => "Ann" | "Cy" | 1
+// => "Bo" | "Cy" | 1
+
+// In a transaction, and only tried.
+begin;
+delete @cy;
+run rules;
+rollback;
+relate @bo ~wrote~> @p1;
+explain run rule coauthors;
+// => "would change" | "2 items"
+
+// Mistakes.
+define rule coauthors as find Person p | infer p ~x~> p;
+// error constraint: rule coauthors already exists; change it with alter rule coauthors as …
+alter rule coauthors as find Person p | infer p ~x~> p;
+// error constraint: rule coauthors infers coauthor relations, not x; drop it, or define another
+define rule r as find Person p | follow p ~knows~> q ~knows~> s | infer p ~knows~> s;
+// error constraint: rule r reads the knows relations it infers; follow several steps with ~knows*~> in queries, or infer another type
+define rule r as find Person p | follow p ~stranger~> Person q | infer p ~wrote~> q;
+// error constraint
+define rule r as find Person p | follow p ~stranger~> q | infer q ~byline~> p;
+define rule s as find Person p | follow p ~byline~> q | infer q ~coauthor { papers: 1 }~> p;
+// error constraint: rules a_pair, r, s would wait for each other: each reads what another infers
+define rule s as find Person p | follow p ~*~> q | infer q ~z~> p;
+// error syntax
+define rule s as find Person p | delete p;
+// error syntax
+define rule s as find Person p | show p;
+// error syntax: a rule's query ends with the relation it infers: … | infer a ~type~> b
+find Person p | infer p ~x~> p;
+// error syntax: infer is the last step of a rule (define rule … as find … | infer …); to add relations once, use relate
+define rule twice as find Person p, Person q | infer p ~n { name: q.name }~> p;
+run rule twice;
+// error constraint
+drop rule twice;
+alter kind Paper rename to Article;
+drop relation stranger;
+// error constraint
+alter kind Person rename to Human;
+// error constraint
+run rule nope;
+// error not_found: no rule nope
+
+drop rule coauthors;
+// affected: 3
+find Human p | show p.name;
+// error not_found
+find Person p | follow p ~coauthor r~> q | show p.name, q.name, r::rule;
+// => "Cy" | "Ann" | null
+describe relation byline;
+// => "relation" | "byline" | "from any to any" | "3 relations, not defined" | ""

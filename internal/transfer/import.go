@@ -258,6 +258,11 @@ func applyDefinitions(ctx context.Context, db *engine.DB, defs []string) (int, e
 			sub = subject{"relation", s.Name}
 		case *lang.DefineIndex:
 			sub = subject{"index", s.Name}
+		case *lang.DefineRule:
+			if s.Replace {
+				return 0, fmt.Errorf("an export may only hold definitions, not %q", src)
+			}
+			sub = subject{"rule", s.Name}
 		default:
 			// An export is untrusted input: it may only define things.
 			return 0, fmt.Errorf("an export may only hold definitions, not %q", src)
@@ -560,8 +565,12 @@ func (im *importer) relation(m value.Map) error {
 			return err
 		}
 	}
+	rule, err := textField(m, "rule")
+	if err != nil {
+		return err
+	}
 	id := im.id(old)
-	im.batch = append(im.batch, func(tx *engine.Tx) error { return tx.ImportRelation(id, from, typ, to, props) })
+	im.batch = append(im.batch, func(tx *engine.Tx) error { return tx.ImportRelation(id, from, typ, to, props, rule) })
 	im.batchRels++
 	return im.maybeFlush()
 }

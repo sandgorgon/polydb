@@ -381,7 +381,8 @@ find Person p | sort p::updated desc | limit 3 | show p.name, p::updated;
 Fields and relations have metadata too: `p.name::doc` (the field's
 note), `p.name::type`, `p.name::id`, `p.name::declared` (false for a
 field this entity added itself), and for a relation `r`, `r::type`,
-`r::id`, `r::from` and `r::to`:
+`r::id`, `r::from`, `r::to` and `r::rule` (the [rule](#rules-relations-worked-out-from-others) that
+made it, or null):
 
 ```rhizome
 find Person p | follow p ~works_at r~> Company c | show p.name, r::type, r::id;
@@ -484,6 +485,40 @@ This is the usual way to change many entities at once. Run it with
 ```rhizome
 explain find Person p | where p.age > 100 | delete p;
 ```
+
+## Rules: relations worked out from others
+
+Some relations follow from others: two people who know the same person
+might know each other. A **rule** works such relations out with a query
+whose last step, `infer`, says what each row gives:
+
+```rhizome
+define rule may_know "Have a friend in common" as
+  find Person p
+  | follow p ~knows~> f ~knows~> Person q
+  | where p != q and not exists(p ~knows~> q)
+  | group by p as a, q as b
+  | infer a ~may_know{through: count()}~> b;
+
+run rule may_know;
+find Person p | follow p ~may_know r~> q | show p.name, q.name, r.through;
+```
+
+Inferred relations are stored, so following them is as fast as any
+others. They don't change by themselves when the data does: `run rule
+may_know`, or `run rules` for all of them, brings them up to date. A run
+changes only what is different, and never touches relations you made
+yourself, so run it as often as you like, for example after each import:
+
+```rhizome
+run rules;
+show rules;
+explain run rules;
+drop rule may_know;
+```
+
+`explain` only says how much a run would change. Dropping a rule removes
+the relations it made.
 
 ## Documents inside fields
 

@@ -8,18 +8,25 @@ of release may change is in [compatibility](docs/compatibility.md).
 ### Upgrading
 
 This version reads data directories, backups and exports from every
-earlier 1.x as they are. Two changes to how data is stored: queues, sets
-and maps of more than 1,000 items (or 64 KiB) are now stored item by
-item, and set and list fields can be indexed. The first time either is
-written, the data directory moves to
-format 2, which earlier versions refuse to open (`… holds data in format
+earlier 1.x as they are. Three things are stored that earlier versions
+can't read: queues, sets and maps of more than 1,000 items (or 64 KiB),
+which are now stored item by item, indexes on set and list fields, and
+inference rules. The first time one is written, the data directory moves
+to format 2, which earlier versions refuse to open (`… holds data in format
 2, which this version doesn't read`), and so do backups made from then
-on. So take a backup before upgrading if you might go back. Without such
-a collection or index, nothing changes and earlier versions still open the
+on. Exports with rules or such indexes can't be imported there either.
+So take a backup before upgrading if you might go back. Without any of
+them, nothing changes and earlier versions still open the
 directory. Text indexes are as in 1.1.
 
 ### Added
 
+- **Inference rules** work out relations from a query: `define rule
+  coauthors as find … | infer a ~coauthor{papers: count()}~> b`. `run
+  rule coauthors`, or `run rules` for all in the right order, adds,
+  changes and removes only what differs, and never touches relations made
+  by hand; `r::rule` tells which rule made one. Also `alter rule`, `drop
+  rule` (with its relations), `show rules`, `describe rule`.
 - **`upsert`** creates an entity, or changes the one with the same value
   in a unique field or index: `upsert Person on npi { npi: $npi, name:
   $name }`. Add `update set …` to say what changes, or `keep` to leave an

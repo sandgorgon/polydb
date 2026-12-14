@@ -356,6 +356,9 @@ func init() {
 					}
 				}
 			}
+			if err := c.readsDegree(call); err != nil {
+				return Static{}, err
+			}
 			return stInt, nil
 		}},
 		"nodes": pathFn(value.ListOf(value.TypeRef)),

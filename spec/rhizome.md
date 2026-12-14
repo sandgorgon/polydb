@@ -45,15 +45,15 @@ Keywords are reserved and lowercase only:
 ```
 alter and as asc begin between bind by cast commit create database default
 define delete desc describe distinct doc drop exists explain false find follow
-for format from grant group has having history if in index inf is keep kind
+for format from grant group has having history if in index inf infer is keep kind
 let limit match matches nan not null of on or password pop priority push read
-relate relation restrict revoke role rollback set show skip sort to true union
+relate relation restrict revoke role rollback rule set show skip sort to true union
 unique unrelate unset update use user where with write
 ```
 
-Reserved now for future features (inference rules, kind reuse and others), so they can't be used as bare names: `rule infer derive when then trigger view extends trait`.
+Reserved now for future features (kind reuse and others), so they can't be used as bare names: `derive when then trigger view extends trait`.
 
-**Contextual keywords** are special only in particular positions and can be used as names elsewhere. Examples: `add extensible closed cascade dangle max out path only analyze upsert`, type names like `text` and `list`, and the `show` targets like `kinds` and `stats`. For example, `max` is an aggregate function in expressions but a limit in `max out 1`. The grammar (§15) marks every keyword: quoted words not in the list above are contextual.
+**Contextual keywords** are special only in particular positions and can be used as names elsewhere. Examples: `add extensible closed cascade dangle max out path only analyze upsert run`, type names like `text` and `list`, and the `show` targets like `kinds` and `stats`. For example, `max` is an aggregate function in expressions but a limit in `max out 1`. The grammar (§15) marks every keyword: quoted words not in the list above are contextual.
 
 ### 1.6 Literals
 
@@ -101,7 +101,7 @@ Reserved now for future features (inference rules, kind reuse and others), so th
 | `p.name::id`, `p.name::doc`, `p.name::type`, `p.name::declared` | metadata of the field (`declared` is false for fields this entity added itself) |
 | `p::id`, `p::kind`, `p::created`, `p::updated`, `p::version`, `p::labels`, `p::owner` | entity metadata |
 | `p::props.source` | a custom metadata property |
-| `r.since`, `r::type`, `r::from`, `r::to` | relation property and metadata |
+| `r.since`, `r::type`, `r::from`, `r::to`, `r::rule` | relation property and metadata (`rule` names the rule that inferred it, null if it was made by hand; §5.5) |
 | `database::name`, `database::created`, `database::owner`, `database::doc`, `database::labels`, `database::props.x` | metadata of the database in use (§4) |
 
 `p.name` gives the field's *value*. To use the field itself as a graph node, for example to relate it, write the field path in a relation position (`relate p.address ~located_in~> c`). The parser knows from context that a node is meant.
@@ -113,8 +113,8 @@ Reserved now for future features (inference rules, kind reuse and others), so th
 | Group | Statements |
 |---|---|
 | Databases and session | `create database`, `alter database`, `drop database`, `use`, `set`, `show databases`, `describe database`, `backup database`, `restore database`, `compact database`, `export`, `import` |
-| Definitions | `define kind / relation / format / index`, `alter …`, `drop …` |
-| Data | `create`, `update`, `delete`, `relate`, `unrelate`, `push`, `pop` |
+| Definitions | `define kind / relation / format / index / rule`, `alter …`, `drop …` |
+| Data | `create`, `upsert`, `update`, `delete`, `relate`, `unrelate`, `push`, `pop`, `run rule` |
 | Queries | pipelines starting with `find` |
 | Transactions | `begin`, `commit`, `rollback` |
 | Security | `create user / role`, `alter user`, `drop user / role`, `grant`, `revoke` |
@@ -352,6 +352,37 @@ drop index person_age;
 - Indexes are built in the background. `show indexes` reports their progress.
 - **Sets and lists.** An index on a field of type `set<T>` or `list<T>`, where T is a simple type (no collection, document, media, union or `any`), holds an entry for each different element. It answers membership conditions: `x in p.tags`, `p.tags has x` and `p.tags contains x`, also in a join (`q in p.friends`), but not comparisons of the whole set, `not in`, or a sort by it. One field of a multi-field index may be a set or list (`on Person(tags, age)`), and it can't be in a `unique` index. Maps and queues can't be indexed. An entity with an empty set isn't in the index.
 - Relation adjacency (out and in, by type) is always indexed and doesn't need defining.
+
+### 5.5 Inference rules
+
+```
+define rule coauthors "People who wrote a paper together" as
+  find Person p
+  | follow p ~wrote~> x <~wrote~ Person q
+  | where p::id < q::id
+  | group by p as a, q as b
+  | infer a ~coauthor{papers: count(), since: min(x.year)}~> b;
+
+run rule coauthors;        // bring its relations up to date
+run rules;                 // all rules, in an order that works
+alter rule coauthors as find … | infer …;
+drop rule coauthors;       // and the relations it inferred
+show rules;  describe rule coauthors;
+explain run rule coauthors;    // try it without changing anything
+```
+
+A rule derives relations from a query. Each row of the query gives one relation, written as in `relate` (§6.4) in the last step, `infer`, which exists only in rules. After `group by`, its properties may use aggregates.
+
+- **Inferred relations are stored**, as ordinary relations: queries follow them and permissions, `delete`, backups and `as of` treat them like any other. `r::rule` tells them apart.
+- **They change when the rule runs**, not when the data does. A run computes the query and makes the rule's relations exactly its result, in one transaction: it adds what is new, changes properties that differ, removes what no longer follows and leaves the rest untouched, with their IDs. So a run with nothing new writes no relations. It returns a row per rule: `rule`, `infers`, `relations` (how many it now has), `added`, `changed`, `removed`, `time`.
+- **Only the rule's own relations are touched.** Those made with `relate`, or by another rule, stay even if they have the same type and ends. Removing an inferred relation by hand lasts until the next run.
+- **One relation per pair.** Rows with the same ends and properties give one relation; the same ends with different properties are an error (group by both ends). For a relation with no direction, pick one order, as with `p::id < q::id` above.
+- **Rules can build on rules.** `run rules` runs a rule that reads a type after the rules that infer it. `run rule x` runs only that one. A rule can't read the type it infers, directly or through others; to follow a relation any number of steps, use a depth (`~part_of*~>`). So that the order is known, a rule names the types it reads: `~*~` isn't allowed, and `degree` needs its type as a text.
+- **The query** may use parameters, given with `run rule`; a rule's result then depends on them. It can't use handles, change data or bind handles.
+- **`alter rule`** replaces the query, and the doc (kept only if given again); the relations follow at the next run. It can't change the type inferred.
+- **Definitions a rule uses stay usable.** Dropping or renaming a kind, field or relation type so that a rule no longer works is refused, naming the rule.
+- **Permissions.** Defining, changing and dropping a rule needs `define` on the database, and dropping also `relate`. Running one needs `read` and `relate` on the whole database, since a run by someone who sees only part of it would remove relations that do follow.
+- **Limits.** A run is one statement: its time, and the memory for its result, count towards the limits (§4).
 
 ---
 
@@ -770,8 +801,8 @@ show users;  show roles;  show grants for ramon;  show keys for ramon;
 |---|---|
 | `read` | queries, `describe`, `history` |
 | `write` | create, update and delete entities; queue operations |
-| `relate` | create and remove relations. Needs `relate` on the source's kind and `read` on the target's kind |
-| `define` | `define`, `alter` and `drop` for kinds, relations, formats and indexes |
+| `relate` | create and remove relations. Needs `relate` on the source's kind and `read` on the target's kind. Running rules needs both on the database (§5.5) |
+| `define` | `define`, `alter` and `drop` for kinds, relations, formats, indexes and rules |
 | `admin` | everything, including users, roles, grants and databases |
 
 - Permissions are granted at **server**, **database** or **kind** level. A database-level grant covers all its kinds.
@@ -790,6 +821,8 @@ describe relation knows;
 describe database sales;            // name, owner, created, doc, labels, props
 describe #01JD...;                  // whatever the ID belongs to
 show kinds;  show relations;  show formats;  show indexes;
+show rules;                         // each rule, what it infers, how many relations it had when it last ran, and when
+describe rule coauthors;            // its query, the relation types it reads, its last run
 show stats;                         // database size, counts per kind and relation type
 show stats kind Person;             // the planner's statistics: per field, present, null, distinct, common values
 analyze kind Person;                // sample Person's statistics now (the database also does it as data changes)
@@ -893,7 +926,7 @@ db_stmt        = "create" "database" ident
 session_stmt   = "set" ident "=" expr ;
 
 (* ----- Definitions ----- *)
-define_stmt    = "define" ( kind_def | relation_def | format_def | index_def ) ;
+define_stmt    = "define" ( kind_def | relation_def | format_def | index_def | rule_def ) ;
 
 kind_def       = "kind" ident { kind_option } "{" { field_def [ "," ] } "}" ;
 kind_option    = doc_string | "closed" | history_opt ;
@@ -913,6 +946,9 @@ column_def     = ident ":" type { doc_string | "at" int_lit | "default" expr } ;
 index_def      = [ "unique" | "text" ] "index" ident "on" ident
                  "(" index_key { "," index_key } ")" ;
 index_key      = ident { "->" doc_step } ;
+
+rule_def       = "rule" ident [ doc_string ] "as" pipeline "|" infer_step ;
+infer_step     = "infer" node_ref edge node_ref ;       (* the edge as in relate *)
 
 field_def      = ident ":" type { field_option } ;
 field_option   = doc_string
@@ -945,7 +981,7 @@ base_type      = "bool" | "int" | "bigint" | "float"
                | "union" "<" type { "|" type } ">" ;
 
 (* ----- Changing and dropping definitions ----- *)
-alter_stmt     = "alter" ( alter_kind | alter_relation | alter_user | alter_database ) ;
+alter_stmt     = "alter" ( alter_kind | alter_relation | alter_user | alter_database | rule_def ) ;
 alter_kind     = "kind" ident ( "add" field_def
                               | "drop" ident
                               | "alter" field_def
@@ -963,10 +999,10 @@ alter_user     = "user" ident ( "password" expr
 alter_database = "database" ident "set" db_assign { "," db_assign } ;
 db_assign      = "doc" "=" expr
                | "::" ident [ "." ident ] assign_op expr ;   (* ::labels, ::props, ::props.key *)
-drop_stmt      = "drop" ( "kind" | "relation" | "format" | "index" | "user" | "role" ) ident ;
+drop_stmt      = "drop" ( "kind" | "relation" | "format" | "index" | "rule" | "user" | "role" ) ident ;
 
 (* ----- Data ----- *)
-data_stmt      = create_stmt | upsert_stmt | update_stmt | delete_stmt | relate_stmt
+data_stmt      = run_stmt | create_stmt | upsert_stmt | update_stmt | delete_stmt | relate_stmt
                | unrelate_stmt | push_stmt | pop_stmt | purge_stmt ;
 
 create_stmt    = "create" [ ident ] [ handle ]
@@ -996,6 +1032,7 @@ assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "++=" | "--=" ;
 
 delete_stmt    = "delete" target [ "purge" "history" ] ;
 purge_stmt     = "purge" "history" "of" target ;         (* needs admin on the database *)
+run_stmt       = "run" ( "rule" ident | "rules" ) ;
 relate_stmt    = "relate" node_ref edge node_ref [ "as" handle ] ;
 unrelate_stmt  = "unrelate" ( node_ref edge node_ref | target ) ;
 node_ref       = target [ "." ident ] ;                 (* entity, or one of its fields *)
@@ -1050,12 +1087,12 @@ perm           = "read" | "write" | "relate" | "define" | "admin" ;
 scope          = "server" | "database" ident | "kind" [ ident "." ] ident ;
 
 (* ----- Introspection ----- *)
-introspect_stmt = "describe" ( target | ( "kind" | "relation" | "format" | "index" | "database" ) ident )
+introspect_stmt = "describe" ( target | ( "kind" | "relation" | "format" | "index" | "rule" | "database" ) ident )
                 | "show" show_what
                 | "explain" [ "analyze" ] statement
                 | "history" field_ref
                 | "analyze" "kind" ident ;
-show_what      = "databases" | "kinds" | "relations" | "formats" | "indexes"
+show_what      = "databases" | "kinds" | "relations" | "formats" | "indexes" | "rules"
                | "users" | "roles" | "sessions"
                | "grants" [ "for" ident ]
                | "keys" [ "for" ident ]
@@ -1120,6 +1157,7 @@ These are checked after parsing:
 - **`relate`** edges must name exactly one relation type and can't have a variable or depth (`~knows{since: 2019}~>` is fine, `~knows*2~>` isn't).
 - **Patterns in `follow`** must start at an already-bound variable or handle. Patterns in `match` must share at least one bound variable with the rows so far (otherwise `explain` warns of a cross product).
 - **Steps after `group by`** may only use the group names and aggregates.
+- **`infer`** is the last step of a rule's query, and allowed nowhere else. A rule's query has no data steps, `bind`, handles or `~*~` (§5.5).
 - **A data step** (`create`, `upsert`, `update`, `delete`, `relate`, `unrelate`, `push`, `pop`) ends the pipeline, except `pop … as`, which may be followed by `show`.
 - **`target` as a bare `ident`** is only valid inside a pipeline, where it names a variable.
 - **`grant` and `revoke`:** if a list is followed by `on`, it's a list of permissions; otherwise it's a role.

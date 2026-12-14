@@ -623,19 +623,9 @@ func (x *executor) relate(s *lang.Relate, row lang.Row) (*Result, error) {
 	if err := x.mayRelate(s, from, to); err != nil {
 		return nil, err
 	}
-	props := engine.Fields{}
-	if s.Edge.Props != nil {
-		for _, en := range s.Edge.Props.Entries {
-			k, err := x.eval(en.Key, frame(row))
-			if err != nil {
-				return nil, err
-			}
-			v, err := x.eval(en.Value, frame(row))
-			if err != nil {
-				return nil, err
-			}
-			props[k.(value.Text).Go()] = v
-		}
+	props, err := x.newProps(s.Edge, frame(row))
+	if err != nil {
+		return nil, err
 	}
 	rel, err := x.tx.Relate(from, s.Edge.Types[0], to, props)
 	if err != nil {
@@ -646,6 +636,26 @@ func (x *executor) relate(s *lang.Relate, row lang.Row) (*Result, error) {
 		x.bindHandle(s.Handle, Handle{ID: rel, Node: model.NodeRelation, Kind: rt.ID})
 	}
 	return &Result{Columns: []Column{{"id", lang.Static{Type: value.TypeID}}}, Rows: [][]any{{rel}}, Affected: 1}, nil
+}
+
+// newProps evaluates the properties a new relation is given.
+func (x *executor) newProps(e *lang.Edge, f *lang.Frame) (engine.Fields, error) {
+	props := engine.Fields{}
+	if e.Props == nil {
+		return props, nil
+	}
+	for _, en := range e.Props.Entries {
+		k, err := x.eval(en.Key, f)
+		if err != nil {
+			return nil, err
+		}
+		v, err := x.eval(en.Value, f)
+		if err != nil {
+			return nil, err
+		}
+		props[k.(value.Text).Go()] = v
+	}
+	return props, nil
 }
 
 func (x *executor) unrelate(s *lang.Unrelate, row lang.Row) (int, error) {

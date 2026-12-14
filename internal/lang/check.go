@@ -71,6 +71,8 @@ type Info struct {
 	// OuterNodes are the pattern variables of a follow or match step that
 	// are bound outside the Subquery it is in.
 	OuterNodes map[*Follow][]string
+	// Reads are the relation types a rule's query reads.
+	Reads []string
 	// Warnings are problems that don't stop the statement, such as a
 	// cross product or a relation type that has never been used.
 	Warnings []*Error
@@ -105,6 +107,9 @@ type checker struct {
 	outer *outerScope // the query around the Subquery being checked
 
 	outerNodes []string // collected for Info.OuterNodes
+
+	rule      bool // checking a rule's query
+	anyParams bool // and defining it: the values of parameters come later
 }
 
 func newChecker(env *Env) *checker {
@@ -280,6 +285,15 @@ func (c *checker) stmt(s Stmt, sc *scope) error {
 		return c.defineFormat(s)
 	case *DefineIndex:
 		return c.defineIndex(s)
+	case *DefineRule:
+		c.anyParams = true
+		return c.ruleQuery(s.Query)
+	case *RunRules:
+		if s.Name == "" {
+			_, err := c.cat()
+			return err
+		}
+		return c.hasRule(s.P, s.Name)
 	case *Create:
 		return c.create(s, sc)
 	case *Upsert:
@@ -422,6 +436,8 @@ func (c *checker) describe(s *Describe) error {
 			names = append(names, f.Name)
 		}
 		names = append(names, "json", "xml", "csv", "tsv")
+	case "rule":
+		return c.hasRule(s.P, s.Name)
 	case "index":
 		if _, ok := cat.Index(s.Name); ok {
 			return nil
@@ -934,6 +950,10 @@ func (c *checker) target(e Expr, sc *scope) (Static, error) {
 		return t, nil
 	case *ParamRef:
 		v, ok := c.env.Params[e.Name]
+		if !ok && c.anyParams {
+			c.info.Types[e] = Static{Form: FormNode}
+			return Static{Form: FormNode}, nil
+		}
 		if !ok {
 			return Static{}, errAt(e.P, "not_found", "parameter $%s isn't set", e.Name)
 		}

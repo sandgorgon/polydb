@@ -22,24 +22,16 @@ const (
 // defined is registered on first use. props are the relation's
 // properties; for a defined type they must match its declared properties.
 func (tx *Tx) Relate(from value.ID, typ string, to value.ID, props Fields) (value.ID, error) {
-	return tx.relate(tx.newID(), from, typ, to, props)
+	return tx.relate(tx.newID(), from, typ, to, props, value.ID{})
 }
 
-func (tx *Tx) relate(id, from value.ID, typ string, to value.ID, props Fields) (value.ID, error) {
+func (tx *Tx) relate(id, from value.ID, typ string, to value.ID, props Fields, rule value.ID) (value.ID, error) {
 	if err := tx.writable(); err != nil {
 		return value.ID{}, err
 	}
-	rt, ok := tx.Catalog().RelationType(typ)
-	if !ok {
-		e, err := tx.editing()
-		if err != nil {
-			return value.ID{}, err
-		}
-		id, err := e.EnsureRelationType(typ)
-		if err != nil {
-			return value.ID{}, wrap(CodeType, err)
-		}
-		rt, _ = tx.Catalog().RelationTypeByID(id)
+	rt, err := tx.ensureRelationType(typ)
+	if err != nil {
+		return value.ID{}, err
 	}
 	if err := tx.checkEndpoint(rt, "from", rt.From, from); err != nil {
 		return value.ID{}, err
@@ -57,9 +49,27 @@ func (tx *Tx) relate(id, from value.ID, typ string, to value.ID, props Fields) (
 	if err := tx.checkMax(rt, keys.PrefixIn, to, rt.MaxIn); err != nil {
 		return value.ID{}, err
 	}
-	rel := &model.Relation{ID: id, Type: rt.ID, From: from, To: to, Props: pm}
+	rel := &model.Relation{ID: id, Type: rt.ID, From: from, To: to, Props: pm, Rule: rule}
 	tx.writeRelation(rel)
 	return rel.ID, nil
+}
+
+// ensureRelationType returns a relation type, adding one that hasn't been used
+// or defined yet.
+func (tx *Tx) ensureRelationType(name string) (*model.RelationType, error) {
+	if rt, ok := tx.Catalog().RelationType(name); ok {
+		return rt, nil
+	}
+	e, err := tx.editing()
+	if err != nil {
+		return nil, err
+	}
+	id, err := e.EnsureRelationType(name)
+	if err != nil {
+		return nil, wrap(CodeType, err)
+	}
+	rt, _ := tx.Catalog().RelationTypeByID(id)
+	return rt, nil
 }
 
 func (tx *Tx) writeRelation(rel *model.Relation) {

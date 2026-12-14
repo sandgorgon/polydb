@@ -81,8 +81,21 @@ func (s *env) authorize(qc *query.Context, st lang.Stmt) error {
 			k, _ = cat.KindByID(ix.Kind)
 		}
 		return s.need(st, security.Define, k)
+	case *lang.DefineRule:
+		return s.need(st, security.Define, nil)
+	case *lang.RunRules:
+		// It replaces relations between any entities, going by all it can
+		// read, so it needs both for the whole database.
+		if err := s.need(st, security.Read, nil); err != nil {
+			return err
+		}
+		return s.need(st, security.Relate, nil)
 	case *lang.Drop:
 		switch st.What {
+		case "rule": // and the relations it inferred
+			if err := s.need(st, security.Relate, nil); err != nil {
+				return err
+			}
 		case "kind":
 			return s.need(st, security.Define, kind(st.Name))
 		case "index":

@@ -144,6 +144,11 @@ deleted.
 > directions, and is what graph patterns follow. When in doubt, use a
 > relation.
 
+Relations that follow from others ("wrote a paper together") can be
+worked out by a **rule**: a named query whose rows become relations.
+`run rules` brings them up to date, without touching relations you made
+yourself ([tour](rhizome-tour.md#rules-relations-worked-out-from-others)).
+
 ## Queries
 
 A **query** starts with `find` and passes rows through a **pipeline**
@@ -241,6 +246,7 @@ haven't been granted. See [Running PolyDB](operations.md#users-and-permissions).
 | `INSERT` / `UPDATE` / `DELETE` | `create` / `update` / `delete` | `update` and `delete` can also end a query |
 | `NOT EXISTS (SELECT …)` | `not exists(p ~wrote~> x)` or `not exists(find …)` | also `x in (find …)`, and `(find …)` as a value |
 | `INSERT … ON CONFLICT DO UPDATE` | `upsert … on key { … }` | on a unique field or index |
+| materialized view, `REFRESH` | `define rule … as find … \| infer …`, `run rule` | gives relations, and changes only what differs |
 | `CREATE TABLE` / `ALTER TABLE` | `define kind` / `alter kind` | large alters run in the background |
 | `NULL` | `null` | but `null = null` is true, and a missing field is different from a null one |
 | JSON column | `doc<json>` | with paths, typed by a format you can define |

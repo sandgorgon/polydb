@@ -235,6 +235,8 @@ type executor struct {
 
 	subs map[*lang.Subquery]*subResult // queries in expressions that run once
 
+	inferred []engine.Inferred // what a rule's infer step gave
+
 	ends []*nodeEnd // what follow and match patterns reached
 }
 
@@ -357,8 +359,10 @@ func errAt(n lang.Node, code, format string, args ...any) *lang.Error {
 func (x *executor) stmt(s lang.Stmt) (*Result, error) {
 	switch s := s.(type) {
 	case *lang.DefineKind, *lang.AlterKind, *lang.DefineRelation, *lang.AlterRelation,
-		*lang.DefineFormat, *lang.DefineIndex, *lang.Drop, *lang.Rebuild:
+		*lang.DefineFormat, *lang.DefineIndex, *lang.DefineRule, *lang.Drop, *lang.Rebuild:
 		return x.definition(s)
+	case *lang.RunRules:
+		return x.runRules(s)
 	case *lang.Create:
 		return x.create(s, nil)
 	case *lang.Upsert:

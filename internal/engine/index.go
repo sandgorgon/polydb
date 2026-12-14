@@ -109,9 +109,13 @@ func (tx *Tx) indexEntries(ix *model.Index, id value.ID, fields map[string]*mode
 	return out, nil
 }
 
-// holdsElements reports whether an index of cat holds the elements of a
-// set or list. Versions before format 2 would write such an index wrong.
-func holdsElements(cat *catalog.Catalog) bool {
+// needsItems reports whether cat has definitions that versions before
+// formatItems can't keep to: rules, or an index of the elements of a set
+// or list, which they would write wrong.
+func needsItems(cat *catalog.Catalog) bool {
+	if len(cat.Rules()) > 0 {
+		return true
+	}
 	for _, k := range cat.Kinds() {
 		for _, ix := range cat.IndexesOn(k.ID) {
 			if slices.ContainsFunc(ix.Keys, func(key model.IndexKey) bool { return !ix.Text && k.Elements(key) != nil }) {

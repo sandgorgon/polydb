@@ -465,6 +465,10 @@ func (g *graph) Meta(id value.ID, name string) (value.Value, error) {
 			return rel.From, nil
 		case "to":
 			return rel.To, nil
+		case "rule":
+			if r, ok := g.tx.Catalog().RuleByID(rel.Rule); ok {
+				return value.MustText(r.Name), nil
+			}
 		}
 	case model.NodeField:
 		f, err := g.tx.FieldByID(id)

@@ -110,6 +110,10 @@ steps:
 			for _, e := range st.Exprs {
 				find(e)
 			}
+		case *lang.Infer:
+			if st.Relate.Edge.Props != nil {
+				find(st.Relate.Edge.Props)
+			}
 		case *lang.Show:
 			for _, it := range st.Items {
 				find(it.Expr)

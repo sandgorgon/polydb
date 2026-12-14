@@ -93,7 +93,7 @@ func (db *DB) Backup(ctx context.Context, fs vfs.FS, dir string) (info *BackupIn
 	t := db.mgr.Begin(true)
 	defer t.Rollback()
 	info = &BackupInfo{Format: formatFirst, Database: db.name, Created: db.eng.opts.Now().UTC(), Seq: t.Seq()}
-	if holdsElements(db.Catalog()) {
+	if needsItems(db.Catalog()) {
 		info.Format = formatItems
 	}
 

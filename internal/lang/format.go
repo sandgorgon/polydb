@@ -240,6 +240,25 @@ func (f *formatter) stmt(s Stmt) {
 			}
 		}
 		f.w(")")
+	case *DefineRule:
+		if s.Replace {
+			f.w("alter rule ")
+		} else {
+			f.w("define rule ")
+		}
+		f.name(s.Name)
+		if s.Doc != nil {
+			f.w(" ", value.MustText(*s.Doc).String())
+		}
+		f.w(" as ")
+		f.pipeline(s.Query)
+	case *RunRules:
+		if s.Name == "" {
+			f.w("run rules")
+		} else {
+			f.w("run rule ")
+			f.name(s.Name)
+		}
 	case *AlterKind:
 		f.w("alter kind ")
 		f.name(s.Name)
@@ -355,11 +374,7 @@ func (f *formatter) stmt(s Stmt) {
 		f.target(s.Target)
 	case *Relate:
 		f.w("relate ")
-		f.nodeRef(s.From)
-		f.w(" ")
-		f.edge(s.Edge)
-		f.w(" ")
-		f.nodeRef(s.To)
+		f.relation(s)
 		if s.Handle != "" {
 			f.w(" as @", quoteName(s.Handle))
 		}
@@ -690,7 +705,18 @@ func (f *formatter) step(s Step) {
 		f.w(")")
 	case *DataStep:
 		f.stmt(s.Stmt)
+	case *Infer:
+		f.w("infer ")
+		f.relation(s.Relate)
 	}
+}
+
+func (f *formatter) relation(s *Relate) {
+	f.nodeRef(s.From)
+	f.w(" ")
+	f.edge(s.Edge)
+	f.w(" ")
+	f.nodeRef(s.To)
 }
 
 func (f *formatter) pattern(p *Pattern) {

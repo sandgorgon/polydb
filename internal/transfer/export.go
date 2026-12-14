@@ -27,7 +27,7 @@ const exportFormat = 1
 //	 "fields": {name: value}, "field_ids": {name: id},
 //	 "added": {name: {"type": …, "doc": …, "check": …, "default": …,
 //	                  "history": …, "keep": …, "on_delete": …}}}  …
-//	{"relation": <id>, "type": …, "from": <id>, "to": <id>, "props": …}  …
+//	{"relation": <id>, "type": …, "from": <id>, "to": <id>, "props": …, "rule": …}  …
 //	{"end": true, "entities": n, "relations": n, "blobs": n}
 //
 // A field holding a large value holds {"$blob": hash, …}, and the blob's
@@ -124,8 +124,12 @@ func ExportDatabase(ctx context.Context, db *engine.DB, w io.Writer, format Form
 		if r.Props.Len() > 0 {
 			props = r.Props
 		}
+		var rule value.Value
+		if u, ok := cat.RuleByID(r.Rule); ok {
+			rule = value.MustText(u.Name)
+		}
 		failed = rw.write(rec(pair{"relation", r.ID}, pair{"type", value.MustText(rt.Name)},
-			pair{"from", r.From}, pair{"to", r.To}, pair{"props", props}))
+			pair{"from", r.From}, pair{"to", r.To}, pair{"props", props}, pair{"rule", rule}))
 		st.Relations++
 		return failed == nil
 	})

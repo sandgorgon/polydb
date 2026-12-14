@@ -45,7 +45,7 @@ type Tx struct {
 
 	cursors map[string]*txn.Cursor // getNear
 
-	usesItems bool // it stored a collection item by item, or an index of elements: formatItems
+	usesItems bool // it stored a collection item by item, or defined a rule or an index of elements: formatItems
 }
 
 // Catalog returns the catalog as this transaction sees it, including its
@@ -87,7 +87,7 @@ func (tx *Tx) CommitOrdered(ordered func()) error {
 			return wrap(CodeInternal, err)
 		}
 		tx.t.Set(keys.CatalogVersion, value.Encode(value.Int(newCat.Version())))
-		tx.usesItems = tx.usesItems || holdsElements(newCat)
+		tx.usesItems = tx.usesItems || needsItems(newCat)
 	}
 	if err := tx.syncBlobs(); err != nil {
 		tx.t.Rollback()

@@ -153,6 +153,21 @@ func (s *env) describe(qc *query.Context, st *lang.Describe) (*query.Result, err
 			add(r, what, fd.Name, fd.Type.String(), fieldOptions(fd), fd.Doc)
 		}
 		return r, nil
+	case "rule":
+		u, _ := cat.Rule(st.Name)
+		at, n, err := ruleRun(qc.Tx, u)
+		if err != nil {
+			return nil, failAt(st, err)
+		}
+		r := table("section", "name", "type", "detail", "doc")
+		add(r, "rule", u.Name, "infers "+u.Infers, u.Query, u.Doc)
+		for _, t := range u.Reads {
+			add(r, "reads", t, "relation", "", "")
+		}
+		if n != value.Null {
+			add(r, "last run", at.String(), "", n.String()+" relations", "")
+		}
+		return r, nil
 	case "index":
 		ix, _ := cat.Index(st.Name)
 		k, _ := cat.KindByID(ix.Kind)
@@ -161,6 +176,16 @@ func (s *env) describe(qc *query.Context, st *lang.Describe) (*query.Result, err
 		return r, nil
 	}
 	return nil, sessionErr(st, "syntax", "can't describe %s", st.What)
+}
+
+// ruleRun returns when a rule last ran and how many relations it had then,
+// or nulls.
+func ruleRun(tx *engine.Tx, u *model.Rule) (at, n value.Value, err error) {
+	at, n, ok, err := tx.LastRun(u)
+	if !ok {
+		return value.Null, value.Null, err
+	}
+	return at, n, err
 }
 
 func endpoint(cat interface {
@@ -289,6 +314,9 @@ func describeNode(tx *engine.Tx, st *lang.Describe, id value.ID) (*query.Result,
 		add(r, "meta", "type", "text", value.MustText(rt.Name), rt.Doc)
 		add(r, "meta", "from", "id", rel.From, "")
 		add(r, "meta", "to", "id", rel.To, "")
+		if rule, ok := cat.RuleByID(rel.Rule); ok {
+			add(r, "meta", "rule", "text", value.MustText(rule.Name), rule.Doc)
+		}
 		for k, v := range rel.Props.All() {
 			name := k.(value.Text).Go()
 			t, doc := "any", ""
@@ -459,6 +487,16 @@ func (s *env) show(qc *query.Context, st *lang.ShowStmt) (*query.Result, error) 
 			}
 			add(r, a.Kind, a.Phase, value.Int(a.Done), value.Int(a.Total), value.Int(a.Failed), value.Bool(a.Rewrite),
 				started, finished, errText)
+		}
+		return r, nil
+	case "rules":
+		r := table("name", "infers", "relations", "last_run", "doc")
+		for _, u := range cat.Rules() {
+			at, n, err := ruleRun(tx, u)
+			if err != nil {
+				return nil, failAt(st, err)
+			}
+			add(r, u.Name, u.Infers, n, at, u.Doc)
 		}
 		return r, nil
 	case "indexes":

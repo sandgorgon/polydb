@@ -95,12 +95,21 @@ func (tx *Tx) ImportEntity(ie ImportedEntity) error {
 	return tx.fail2(tx.save(st))
 }
 
-// ImportRelation writes a relation with the ID given.
-func (tx *Tx) ImportRelation(id, from value.ID, typ string, to value.ID, props Fields) error {
+// ImportRelation writes a relation with the ID given, inferred by the rule
+// named, if any.
+func (tx *Tx) ImportRelation(id, from value.ID, typ string, to value.ID, props Fields, rule string) error {
 	if err := tx.unusedID(id, "relation"); err != nil {
 		return err
 	}
-	_, err := tx.relate(id, from, typ, to, props)
+	var by value.ID
+	if rule != "" {
+		r, ok := tx.Catalog().Rule(rule)
+		if !ok {
+			return errorf(CodeNotFound, "relation %s was inferred by rule %s, which isn't defined", id, rule)
+		}
+		by = r.ID
+	}
+	_, err := tx.relate(id, from, typ, to, props, by)
 	return err
 }
 

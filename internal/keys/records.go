@@ -274,20 +274,30 @@ func DecodeNode(b []byte) (NodeRef, error) {
 
 // EncodeRelation encodes a relation record.
 func EncodeRelation(rel *model.Relation) []byte {
+	if !rel.Rule.IsZero() { // optional, so relations from before rules read unchanged
+		return list(rel.Type, rel.From, rel.To, rel.Props, rel.Rule)
+	}
 	return list(rel.Type, rel.From, rel.To, rel.Props)
 }
 
 // DecodeRelation decodes a relation record.
 func DecodeRelation(id value.ID, b []byte) (*model.Relation, error) {
-	vs, err := fields(b, "relation", 4)
+	v, err := value.DecodeStored(b)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("keys: relation record: %w", err)
 	}
-	r := &reader{what: "relation", vs: vs}
+	l, ok := v.(value.List)
+	if !ok || l.Len() != 4 && l.Len() != 5 {
+		return nil, errors.New("keys: relation record is not a list of 4 or 5")
+	}
+	r := &reader{what: "relation", vs: l.Values()}
 	rel := &model.Relation{ID: id}
 	rel.Type = get[value.ID](r)
 	rel.From = get[value.ID](r)
 	rel.To = get[value.ID](r)
 	rel.Props = get[value.Map](r)
+	if l.Len() == 5 {
+		rel.Rule = get[value.ID](r)
+	}
 	return rel, r.err
 }

@@ -210,7 +210,7 @@ func (p *parser) optDoc(bare bool) (*string, error) {
 // mean" suggestions.
 var statementWords = []string{"create", "upsert", "drop", "use", "set", "define", "alter", "update", "delete", "relate",
 	"unrelate", "push", "pop", "find", "begin", "commit", "rollback", "grant", "revoke", "describe", "show",
-	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge", "compact"}
+	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge", "compact", "run"}
 
 // ===== statements =====
 
@@ -323,6 +323,18 @@ func (p *parser) statement() (Stmt, error) {
 		n, err := p.name("an index name")
 		return &Rebuild{at, n}, err
 	}
+	if t.IsWord("run") {
+		at := p.at()
+		p.advance()
+		if p.acceptWord("rules") {
+			return &RunRules{At: at}, nil
+		}
+		if err := p.expect("rule"); err != nil {
+			return nil, err
+		}
+		n, err := p.name("a rule name")
+		return &RunRules{At: at, Name: n}, err
+	}
 	if t.Kind == Ident && !t.Quoted && t.Text == "export" {
 		return p.export()
 	}
@@ -425,13 +437,13 @@ func (p *parser) statement() (Stmt, error) {
 			n, err := p.name("a database name")
 			return &DropDatabase{at, n}, err
 		}
-		for _, w := range []string{"kind", "relation", "format", "index", "user", "role"} {
+		for _, w := range []string{"kind", "relation", "format", "index", "rule", "user", "role"} {
 			if p.accept(w) {
 				n, err := p.name("a " + w + " name")
 				return &Drop{at, w, n}, err
 			}
 		}
-		return nil, p.errExpected("database, kind, relation, format, index, user or role")
+		return nil, p.errExpected("database, kind, relation, format, index, rule, user or role")
 	case "use":
 		p.advance()
 		n, err := p.name("a database name")
@@ -497,7 +509,7 @@ func (p *parser) statement() (Stmt, error) {
 		return p.grant()
 	case "describe":
 		p.advance()
-		for _, w := range []string{"kind", "relation", "format", "index", "database"} {
+		for _, w := range []string{"kind", "relation", "format", "index", "rule", "database"} {
 			if p.accept(w) {
 				n, err := p.name("a " + w + " name")
 				return &Describe{At: at, What: w, Name: n}, err
@@ -527,11 +539,11 @@ func (p *parser) statement() (Stmt, error) {
 func (p *parser) show(at At) (Stmt, error) {
 	t := p.tok()
 	if t.Kind != Ident || t.Quoted {
-		return nil, p.errExpected("what to show (databases, kinds, relations, formats, indexes, alters, users, roles, sessions, grants, keys, limits, slow queries or stats)")
+		return nil, p.errExpected("what to show (databases, kinds, relations, formats, indexes, rules, alters, users, roles, sessions, grants, keys, limits, slow queries or stats)")
 	}
 	s := &ShowStmt{At: at, What: t.Text}
 	switch t.Text {
-	case "databases", "kinds", "relations", "formats", "indexes", "alters", "users", "roles", "sessions", "limits":
+	case "databases", "kinds", "relations", "formats", "indexes", "rules", "alters", "users", "roles", "sessions", "limits":
 		p.advance()
 	case "slow":
 		p.advance()
@@ -560,8 +572,34 @@ func (p *parser) show(at At) (Stmt, error) {
 
 // --- definitions ---
 
+// rule parses what follows "define rule" or "alter rule".
+func (p *parser) rule(at At, replace bool) (Stmt, error) {
+	r := &DefineRule{At: at, Replace: replace}
+	var err error
+	if r.Name, err = p.name("a rule name"); err != nil {
+		return nil, err
+	}
+	if r.Doc, err = p.optDoc(true); err != nil {
+		return nil, err
+	}
+	if err := p.expect("as"); err != nil {
+		return nil, err
+	}
+	if r.Query, err = p.pipeline(); err != nil {
+		return nil, err
+	}
+	if n := len(r.Query.Steps); n > 0 {
+		if _, ok := r.Query.Steps[n-1].(*Infer); ok {
+			return r, nil
+		}
+	}
+	return nil, syntaxErr(r.Query.P, "a rule's query ends with the relation it infers: … | infer a ~type~> b")
+}
+
 func (p *parser) define(at At) (Stmt, error) {
 	switch {
+	case p.accept("rule"):
+		return p.rule(at, false)
 	case p.accept("kind"):
 		k := &DefineKind{At: at}
 		var err error
@@ -939,6 +977,8 @@ func (p *parser) onDeleteRef() (string, error) {
 
 func (p *parser) alter(at At) (Stmt, error) {
 	switch {
+	case p.accept("rule"):
+		return p.rule(at, true)
 	case p.accept("kind"):
 		a := &AlterKind{At: at}
 		var err error
@@ -1758,6 +1798,16 @@ func (p *parser) step() (Step, error) {
 		}
 		b.Handle, err = p.handle()
 		return b, err
+	case t.Is("infer"):
+		s, err := p.relate()
+		if err != nil {
+			return nil, err
+		}
+		r := s.(*Relate)
+		if r.Handle != "" {
+			return nil, syntaxErr(t.Pos, "infer gives a relation for every row, so it can't name one @%s", r.Handle)
+		}
+		return &Infer{at, r}, nil
 	case p.accept("union"):
 		if err := p.expect("("); err != nil {
 			return nil, err

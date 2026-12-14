@@ -31,7 +31,7 @@ func (s *env) explain(ctx context.Context, qc *query.Context, st *lang.Explain) 
 			return s.analyze(qc, inner)
 		}
 		return s.plan(qc, inner)
-	case *lang.Create, *lang.Upsert, *lang.Update, *lang.Delete, *lang.Relate, *lang.Unrelate, *lang.Push, *lang.Pop:
+	case *lang.Create, *lang.Upsert, *lang.Update, *lang.Delete, *lang.Relate, *lang.Unrelate, *lang.Push, *lang.Pop, *lang.RunRules:
 		if st.Analyze {
 			began := time.Now()
 			res, err := query.Exec(qc, inner)

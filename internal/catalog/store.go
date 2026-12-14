@@ -96,6 +96,14 @@ func encodeIndex(ix *model.Index) []byte {
 	return value.Encode(listOf(items...))
 }
 
+func encodeRule(r *model.Rule) []byte {
+	reads := make([]value.Value, len(r.Reads))
+	for i, n := range r.Reads {
+		reads[i] = text(n)
+	}
+	return value.Encode(listOf(text(r.Name), text(r.Doc), text(r.Query), text(r.Infers), listOf(reads...)))
+}
+
 // rec reads items of a stored definition, remembering the first mismatch.
 type rec struct {
 	vs  []value.Value
@@ -175,6 +183,9 @@ func Load(r storage.Reader, version uint64) (*Catalog, error) {
 		case defIndex:
 			c.indexes.byID[d.id] = &model.Index{ID: d.id, Name: d.name}
 			c.indexes.byName[d.name] = d.id
+		case defRule:
+			c.rules.byID[d.id] = &model.Rule{ID: d.id, Name: d.name}
+			c.rules.byName[d.name] = d.id
 		default:
 			return nil, fmt.Errorf("catalog: unknown definition type %q", d.typ)
 		}
@@ -229,6 +240,14 @@ func Load(r storage.Reader, version uint64) (*Catalog, error) {
 			}
 			if r.i < len(r.vs) {
 				ix.Scored = r.bool()
+			}
+		case defRule:
+			u := c.rules.byID[d.id]
+			u.Doc, u.Query, u.Infers = r.text(), r.text(), r.text()
+			for _, v := range item[value.List](r).Values() {
+				if t, ok := v.(value.Text); ok {
+					u.Reads = append(u.Reads, t.Go())
+				}
 			}
 		}
 		if err == nil {

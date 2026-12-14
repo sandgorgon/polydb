@@ -1,6 +1,7 @@
 package query
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 func (x *executor) definition(s lang.Stmt) (*Result, error) {
 	var err error
 	var warns []*lang.Error
+	affected := 0
 	switch s := s.(type) {
 	case *lang.DefineKind:
 		var k model.Kind
@@ -49,8 +51,13 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 			}
 		}
 		_, err = x.tx.DefineIndex(s.Name, s.Kind, s.Unique, s.Text, ks...)
+	case *lang.DefineRule:
+		_, err = x.tx.DefineRule(model.Rule{Name: s.Name, Doc: str(s.Doc), Query: lang.Format(s.Query),
+			Infers: s.Query.Steps[len(s.Query.Steps)-1].(*lang.Infer).Relate.Edge.Types[0], Reads: x.info.Reads}, s.Replace)
 	case *lang.Drop:
 		switch s.What {
+		case "rule":
+			affected, err = x.tx.DropRule(s.Name)
 		case "kind":
 			err = x.tx.DropKind(s.Name)
 		case "relation":
@@ -62,6 +69,9 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 		default:
 			return nil, errAt(s, "unsupported", "users and roles arrive with security in a later phase")
 		}
+	}
+	if err == nil {
+		err = x.rulesHold(s)
 	}
 	if err != nil {
 		return nil, fail(s, err)
@@ -77,7 +87,7 @@ func (x *executor) definition(s lang.Stmt) (*Result, error) {
 	case *lang.AlterRelation:
 		warns = x.docWarnings(warns, s, s.Name, s.AddProp, s.Alter)
 	}
-	res := &Result{Warnings: warns}
+	res := &Result{Warnings: warns, Affected: affected}
 	if a, ok := s.(*lang.AlterKind); ok && x.tx.AlterStarted() {
 		res.Warnings = append(res.Warnings, &lang.Error{Pos: a.Position(), Code: "background",
 			Msg: "kind " + a.Name + " is large, so it is being altered in the background: writes to it wait until that finishes (show alters)"})
@@ -90,6 +100,44 @@ func str(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// rulesHold checks that the rules still make sense after a definition
+// changed, so that one isn't found broken when it next runs.
+func (x *executor) rulesHold(s lang.Stmt) error {
+	gone := "" // a relation type that has lost its name
+	switch s := s.(type) {
+	case *lang.Drop:
+		if s.What == "relation" {
+			gone = s.Name
+		}
+	case *lang.AlterRelation:
+		if _, ok := x.tx.Catalog().RelationType(s.Name); !ok {
+			gone = s.Name
+		}
+	case *lang.DefineRule, *lang.DefineIndex, *lang.Rebuild:
+		return nil
+	}
+	cat := x.tx.Catalog()
+	for _, r := range cat.Rules() {
+		fix := "; change it first (alter rule " + r.Name + " as …), or drop it"
+		if gone != "" && (r.Infers == gone || slices.Contains(r.Reads, gone)) {
+			return &engine.Error{Code: engine.CodeConstraint, Msg: "rule " + r.Name + " uses relation " + gone + fix}
+		}
+		st, err := lang.ParseStatement("define rule r as " + r.Query)
+		if err == nil {
+			_, err = lang.Check(&lang.Env{Catalog: cat}, st)
+		}
+		if err != nil {
+			msg := err.Error()
+			var le *lang.Error
+			if errors.As(err, &le) {
+				msg = le.Msg
+			}
+			return &engine.Error{Code: engine.CodeConstraint, Msg: "rule " + r.Name + " wouldn't work any more: " + msg + fix}
+		}
+	}
+	return nil
 }
 
 // pathStep converts a constant doc step (checked to be a name, a quoted
