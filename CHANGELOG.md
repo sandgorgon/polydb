@@ -17,6 +17,17 @@ of release may change is in [compatibility](docs/compatibility.md).
   A variable holding a reference (`let b = p.boss`) now names the entity
   it refers to in data steps.
 
+### Changed
+
+- **Joins on values without an index are fast.** `find A a, B b | where
+  a.n = b.n` reads each kind once and matches by hash, instead of reading
+  B again for every A: 200 rows against 200,000 take 1.6 s, where it took
+  36 s and then failed. `explain` says `match … by hash`. An index is
+  still better when few rows are wanted.
+- **Rows a `where` drops no longer count** against the statement's
+  memory, so a long scan or join that keeps little doesn't fail with
+  `limit`.
+
 ### Fixed
 
 - **The parts of an image can be read in queries**, as the spec says:

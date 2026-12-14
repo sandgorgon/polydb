@@ -132,6 +132,9 @@ variable's entities:
   field, an index on it helps: `define index person_age on Person(age)`.
 - `index person_age for p.age > 30, exact` is the best case: the index
   alone decides which entities match, so they aren't checked again.
+- `scan kind Person once, then match … by hash` joins two kinds on equal
+  values without an index. Each kind is read once, which is fine for
+  large results. An index on the field is better when few rows match.
 - A warning about variables that "no condition links" means every
   combination is formed (`find Person a, Person b` with no `where`
   joining them). Add a condition, or a `follow`.

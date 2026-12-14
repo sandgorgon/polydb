@@ -62,6 +62,11 @@ type level struct {
 	// skip are the conds the current candidates' index ranges hold
 	// exactly (set by candidates), which their rows needn't check.
 	skip []lang.Expr
+
+	hash     *hashJoin  // looks the path's entities up by value
+	all      []value.ID // the path's entities, when kept
+	kept     bool       // levelCandidates has found them
+	reserved int64      // memory counted for them
 }
 
 type pathKind uint8
@@ -455,6 +460,30 @@ func (pc *planner) level(i int, bound map[string]bool) (*level, error) {
 	lv.path.est = n
 	if best != nil && best.est < n {
 		lv.path = best
+	}
+	if len(bound) == 0 {
+		return lv, nil
+	}
+	// Without an index that finds the entities equal to a row's values,
+	// read the candidates that don't depend on the row once, and hash them.
+	base := &path{how: pathScan, est: n}
+	if lv.path.dep {
+		if lv.path.how == pathID || lv.path.how == pathIndex && len(lv.path.ix.eqs) > 0 {
+			return lv, nil
+		}
+		for _, p := range paths {
+			if !p.dep && p.est < base.est {
+				base = p
+			}
+		}
+	} else {
+		base = lv.path
+	}
+	if base.est > hashMin {
+		if h := pc.hashFor(&level{kv: kv, path: base}, facts); h != nil {
+			lv.path, lv.hash = base, h
+			lv.path.est = min(base.est, 10)
+		}
 	}
 	return lv, nil
 }
@@ -1233,6 +1262,15 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 		}
 		return emit(prow{vars: r.vars})
 	}
+	defer func() {
+		for _, lv := range p.levels {
+			x.budget.Release(lv.reserved)
+			lv.reserved, lv.all, lv.kept = 0, nil, false
+			if lv.hash != nil {
+				lv.hash.table, lv.hash.rest, lv.hash.mixed = nil, nil, false
+			}
+		}
+	}()
 	sorted := p.permuted || p.top != nil || p.rank != nil
 	var out []srow
 	var walk func(i int, r srow) error
@@ -1245,7 +1283,11 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 			return nil
 		}
 		lv := p.levels[i]
-		ids, err := x.candidates(pl, lv, &lang.Frame{Row: r.vars})
+		find := x.candidates
+		if i > 0 {
+			find = x.levelCandidates
+		}
+		ids, err := find(pl, lv, &lang.Frame{Row: r.vars})
 		if err != nil {
 			return err
 		}
@@ -1307,9 +1349,6 @@ func (x *executor) bindLevel(pl *lang.Pipeline, lv *level, r srow, id value.ID) 
 		vars[k] = v
 	}
 	vars[lv.kv.Var] = value.Ref{Target: id}
-	if err := x.bindRow(pl, len(vars)); err != nil {
-		return srow{}, false, err
-	}
 	ids := slices.Clone(r.ids)
 	ids[lv.pos] = id
 	nr := srow{vars: vars, ids: ids, dirty: r.dirty}
@@ -1326,6 +1365,10 @@ func (x *executor) bindLevel(pl *lang.Pipeline, lv *level, r srow, id value.ID) 
 		if !ok {
 			return srow{}, false, nil
 		}
+	}
+	// Only rows that pass are charged: the others are dropped here.
+	if err := x.bindRow(pl, len(vars)); err != nil {
+		return srow{}, false, err
 	}
 	lv.rows++
 	return nr, true, nil
@@ -1514,6 +1557,9 @@ func (p *plan) String() string {
 		}
 		if lv.path.dep {
 			s += " per row"
+		}
+		if lv.hash != nil {
+			s += " hashed"
 		}
 		parts = append(parts, s)
 	}

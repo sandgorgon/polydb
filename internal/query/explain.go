@@ -114,15 +114,22 @@ func (x *executor) describe(pl *lang.Pipeline, p *plan) (*SourcePlan, error) {
 		if lp.dep {
 			d += ", for each " + strings.Join(bound, ", ")
 		}
+		if lv.hash != nil {
+			var ts []string
+			for _, c := range lv.hash.conds {
+				ts = append(ts, lang.FormatExpr(c))
+			}
+			d += " once, then match " + strings.Join(ts, " and ") + " by hash for each " + strings.Join(bound, ", ")
+		}
 		est := lp.est
-		if lp.how == pathScan && (lp.est == 0 || len(p.levels) > 1) {
+		if lv.hash == nil && lp.how == pathScan && (lp.est == 0 || len(p.levels) > 1) {
 			n, err := x.tx.CountEntities(lv.kv.Kind)
 			if err != nil {
 				return nil, fail(pl, err)
 			}
 			est = n
 		}
-		sp.Vars = append(sp.Vars, VarPlan{Var: v, Detail: d, Estimate: est, PerRow: lp.dep})
+		sp.Vars = append(sp.Vars, VarPlan{Var: v, Detail: d, Estimate: est, PerRow: lp.dep || lv.hash != nil})
 		if i > 0 && !lp.dep && !linked(lv, bound, x) {
 			sp.Warnings = append(sp.Warnings, fmt.Sprintf("no condition links %s to %s, so every combination is formed (a cross product)", v, strings.Join(bound, ", ")))
 		}
