@@ -628,11 +628,7 @@ func (r *Request) inTx(ctx context.Context, st lang.Stmt, params map[string]valu
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	settings := s.settings
-	base := maps.Clone(s.handles)
-	noWait := s.NoWait
-	s.mu.Unlock()
+	settings := s.Settings()
 	if r.Settings != nil {
 		settings = *r.Settings
 	}
@@ -641,38 +637,61 @@ func (r *Request) inTx(ctx context.Context, st lang.Stmt, params map[string]valu
 		ctx, cancel = context.WithTimeout(ctx, settings.Timeout)
 		defer cancel()
 	}
-	// The statement sees the session's handles plus those bound in its
-	// transaction; the ones it binds are kept if it commits.
-	var tx *engine.Tx
-	auto := r.txn == nil
-	if auto {
-		tx = db.Begin(engine.TxOptions{ReadOnly: readOnly(st), User: s.user})
-		defer tx.Rollback()
-	} else {
-		tx = r.txn.tx
+	run := &statement{r: r, db: db, st: st, params: params, settings: settings}
+	if r.txn != nil {
 		s.mu.Lock()
+		base := maps.Clone(s.handles)
 		maps.Copy(base, r.txn.handles)
 		s.mu.Unlock()
+		res, bound, err := run.in(ctx, r.txn.tx, base)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		maps.Copy(r.txn.handles, bound)
+		s.mu.Unlock()
+		return res, nil
 	}
+	return run.auto(ctx)
+}
+
+// statement is one statement being run by inTx.
+type statement struct {
+	r        *Request
+	db       *engine.DB
+	st       lang.Stmt
+	params   map[string]value.Value
+	settings query.Settings
+	waited   bool // a pop … wait committed on its own, so it can't run again
+}
+
+// in runs the statement in tx. It sees the handles in base, and returns
+// the ones it binds, which are kept if its transaction commits.
+func (x *statement) in(ctx context.Context, tx *engine.Tx, base map[string]query.Handle) (*query.Result, map[string]query.Handle, error) {
+	r, s := x.r, x.r.s
 	view := maps.Clone(base)
-	e := r.env(db)
+	e := r.env(x.db)
 	qc := &query.Context{
-		Tx: tx, Handles: view, Params: params, Settings: settings,
-		Interrupt:   func() error { return interrupted(ctx, settings.Timeout) },
+		Tx: tx, Handles: view, Params: x.params, Settings: x.settings,
+		Interrupt:   func() error { return interrupted(ctx, x.settings.Timeout) },
 		Access:      e.access(),
 		LazyResults: r.LazyResults,
 	}
 	if slow := s.eng.SlowQueryThreshold(); slow > 0 {
 		qc.Planned, qc.PlanIfSlower = func(sp *query.SourcePlan) { r.plan = sp }, slow
 	}
-	if auto && !noWait {
+	s.mu.Lock()
+	noWait := s.NoWait
+	s.mu.Unlock()
+	if r.txn == nil && !noWait {
 		qc.Wait = func(id value.ID, field string, wait time.Duration) (value.Value, error) {
-			return db.PopWait(ctx, id, field, wait, engine.TxOptions{User: s.user})
+			x.waited = true
+			return x.db.PopWait(ctx, id, field, wait, engine.TxOptions{User: s.user})
 		}
 	}
-	res, err := e.run(ctx, qc, st)
+	res, err := e.run(ctx, qc, x.st)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	bound := map[string]query.Handle{}
 	for k, v := range view {
@@ -680,21 +699,88 @@ func (r *Request) inTx(ctx context.Context, st lang.Stmt, params map[string]valu
 			bound[k] = v
 		}
 	}
-	if auto {
-		if err := tx.Commit(); err != nil {
-			return nil, fail(st, err)
+	return res, bound, nil
+}
+
+// How a statement in its own transaction is run again after a conflict
+// (auto): nothing of it was written or reported yet, so the caller need
+// not know. One that runs quickly waits its turn for the data it
+// conflicted over; a longer one would hold the others up, so it only
+// tries a few times.
+const (
+	retryFor     = 10 * time.Second
+	retryQuick   = 100 * time.Millisecond
+	retryLongRun = 3
+)
+
+// auto runs the statement in its own transaction.
+func (x *statement) auto(ctx context.Context) (*query.Result, error) {
+	s := x.r.s
+	s.mu.Lock()
+	base := maps.Clone(s.handles)
+	s.mu.Unlock()
+	opts := engine.TxOptions{ReadOnly: readOnly(x.st), User: s.user}
+	again := !opts.ReadOnly && changesData(x.st)
+	start := time.Now()
+	var turn func()
+	defer func() {
+		if turn != nil {
+			turn()
 		}
-		s.mu.Lock()
-		if s.db == db {
-			maps.Copy(s.handles, bound)
+	}()
+	for try := 1; ; try++ {
+		began := time.Now()
+		var tx *engine.Tx
+		if again {
+			tx = x.db.BeginLatest(opts)
+		} else {
+			tx = x.db.Begin(opts)
 		}
-		s.mu.Unlock()
-	} else {
-		s.mu.Lock()
-		maps.Copy(r.txn.handles, bound)
-		s.mu.Unlock()
+		res, bound, err := x.in(ctx, tx, base)
+		if err != nil {
+			tx.Rollback()
+			// The error may rest on a commit that isn't durable yet.
+			if serr := tx.Settle(); serr != nil {
+				return nil, fail(x.st, serr)
+			}
+			return nil, err
+		}
+		took := time.Since(began)
+		// With a turn, the next statement in line starts once this one's
+		// place in the order of commits is settled: it needn't wait for
+		// the disk.
+		ordered := turn
+		turn = nil
+		err = tx.CommitOrdered(ordered)
+		if err == nil {
+			s.mu.Lock()
+			if s.db == x.db {
+				maps.Copy(s.handles, bound)
+			}
+			s.mu.Unlock()
+			return res, nil
+		}
+		long := took > retryQuick
+		if !again || x.waited || !engine.IsConflict(err) || time.Since(start) > retryFor || long && try > retryLongRun {
+			return nil, fail(x.st, err)
+		}
+		if !long {
+			if turn, err = x.db.Turn(ctx, err); err != nil {
+				return nil, fail(x.st, interrupted(ctx, x.settings.Timeout))
+			}
+		}
 	}
-	return res, nil
+}
+
+// changesData reports whether a statement changes data (and not
+// definitions), so running it again after a conflict does what it would
+// have done had it started a little later.
+func changesData(st lang.Stmt) bool {
+	switch st.(type) {
+	case *lang.Create, *lang.Update, *lang.Delete, *lang.Relate, *lang.Unrelate, *lang.Push, *lang.Pop, *lang.Pipeline:
+		return true
+	}
+	return false
 }
 
 // interrupted reports a timeout or cancellation as a limit error.

@@ -130,7 +130,10 @@ type Store struct {
 }
 
 var _ storage.Store = (*Store)(nil)
-var _ storage.Preparer = (*Store)(nil)
+var (
+	_ storage.Preparer = (*Store)(nil)
+	_ storage.Later    = (*Store)(nil)
+)
 
 // manifestRewrite is how much the manifest may grow before it is
 // rewritten as one snapshot.
@@ -573,6 +576,22 @@ func (s *Store) publish(seq uint64) error {
 	return nil
 }
 
+// WaitVisible waits until seq is visible (storage.Later).
+func (s *Store) WaitVisible(seq uint64) error {
+	if s.published.Load() >= seq {
+		return nil
+	}
+	s.pubMu.Lock()
+	defer s.pubMu.Unlock()
+	for s.published.Load() < seq && s.failed == nil {
+		s.pubCond.Wait()
+	}
+	if s.published.Load() < seq {
+		return s.failed
+	}
+	return nil
+}
+
 func (s *Store) fail(err error) {
 	s.pubMu.Lock()
 	if s.failed == nil {
@@ -844,6 +863,19 @@ func (s *Store) Snapshot() storage.Snapshot {
 	seq := s.published.Load()
 	s.snaps[seq]++
 	s.snapMu.Unlock()
+	return &snapshot{s: s, seq: seq}
+}
+
+// Latest returns a view that includes batches not yet durable
+// (storage.Later). They are in the memtables already, and flushing waits
+// for them to be published, so a view of them is kept like any other.
+func (s *Store) Latest() storage.Snapshot {
+	s.wmu.Lock() // holds s.next, and keeps a batch half added out of sight
+	seq := s.next - 1
+	s.snapMu.Lock()
+	s.snaps[seq]++
+	s.snapMu.Unlock()
+	s.wmu.Unlock()
 	return &snapshot{s: s, seq: seq}
 }
 

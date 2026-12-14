@@ -87,7 +87,10 @@ start again. In the shell, the prompt shows `!` in this state.
 
 Another session changed the same data since your transaction began.
 Nothing of yours was written. Run the transaction again; from Go,
-`polydb.RetryTx` does that automatically.
+`polydb.RetryTx` does that automatically. Statements outside a
+transaction are run again for you, so when one statement can do the
+whole change (`update c set n += 1`), it needs no transaction and no
+retries.
 
 ### Two transactions each kept a rule, but together they broke it
 

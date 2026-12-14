@@ -516,7 +516,21 @@ The `pop` returns `"compile"`. `pop @w.jobs wait 30s` waits for an item
 to arrive instead of returning `null` at once, which lets a program
 wait for work without polling. Priority queues take
 `push … priority 5`. `peek(q)` and `len(q)` read a queue without
-changing it. All of these stay fast however long the queue is.
+changing it. All of these stay fast however long the queue is, and any
+number of workers can pop the same queue: each item goes to one of them.
+
+When work items are entities of their own, with a status to look up,
+claim one like this. Two workers never get the same task:
+
+```rhizome
+define kind Task { name: text, status: text default "pending", worker: text? };
+define index task_status on Task(status);
+create Task { name: "fetch" };
+
+find Task t | where t.status = "pending" | limit 1
+  | update t set status = "claimed", worker = "w1";
+find Task t | where t.status = "claimed" and t.worker = "w1";
+```
 
 ## History
 
@@ -546,7 +560,8 @@ Everything between `begin` and `commit` happens together, or not at
 all. `rollback` cancels. If anything fails inside a transaction, the
 rest is refused until you `rollback`; the shell's prompt shows `!` to
 remind you. If another session changed the same data meanwhile,
-`commit` fails with `conflict`: run the transaction again. Only
+`commit` fails with `conflict`: run the transaction again. (A single
+statement outside a transaction does that by itself.) Only
 changes to the same data conflict, not reads; the FAQ shows how to
 keep a rule that spans several entities
 ([write skew](faq.md#two-transactions-each-kept-a-rule-but-together-they-broke-it)).

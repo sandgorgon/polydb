@@ -248,12 +248,15 @@ func (db *DB) PopWait(ctx context.Context, id value.ID, field string, wait time.
 // tryPop pops one element in its own transaction, retrying conflicts.
 func (db *DB) tryPop(id value.ID, field string, opts TxOptions) (value.Value, bool, error) {
 	for {
-		tx := db.Begin(opts)
+		tx := db.BeginLatest(opts)
 		vs, err := tx.Pop(id, field, 1)
 		if err == nil {
 			err = tx.Commit()
 		} else {
 			tx.Rollback()
+			if serr := tx.Settle(); serr != nil {
+				err = serr
+			}
 		}
 		if IsConflict(err) {
 			continue

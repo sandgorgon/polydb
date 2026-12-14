@@ -15,7 +15,7 @@ func (t *Txn) Iter(opts storage.IterOptions) storage.Iterator {
 	}
 	// The buffered keys in range, in iteration order.
 	buf := t.keysIn(opts.Lower, opts.Upper)
-	return &mergeIter{t: t, snap: t.snap.Iter(opts), buf: buf, reverse: opts.Reverse, bi: -1}
+	return &mergeIter{t: t, snap: t.snapIter(opts), buf: buf, reverse: opts.Reverse, bi: -1}
 }
 
 // mergeIter merges a snapshot iterator with buffered writes. Buffered

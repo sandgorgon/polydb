@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -80,7 +81,7 @@ func TestCursorMatchesGet(t *testing.T) {
 				}
 				if round%2 == 0 {
 					tx.Rollback()
-				} else if _, err := tx.Commit(); err != nil && err != ErrConflict {
+				} else if _, err := tx.Commit(); err != nil && !errors.Is(err, ErrConflict) {
 					t.Fatal(err)
 				}
 				if c.it != nil {

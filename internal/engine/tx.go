@@ -62,7 +62,19 @@ func (tx *Tx) ReadOnly() bool { return tx.t.ReadOnly() }
 
 // Commit commits the transaction. On a conflict it returns an error with
 // CodeConflict; the transaction can then be retried from the start.
-func (tx *Tx) Commit() error {
+func (tx *Tx) Commit() error { return tx.CommitOrdered(nil) }
+
+// CommitOrdered is Commit, and calls ordered (if not nil) exactly once:
+// as soon as the commit's place among the others is settled, before it is
+// durable, or when it fails.
+func (tx *Tx) CommitOrdered(ordered func()) error {
+	done := func() {
+		if ordered != nil {
+			ordered()
+			ordered = nil
+		}
+	}
+	defer done()
 	if tx.failed != nil {
 		tx.t.Rollback()
 		return tx.failed
@@ -86,7 +98,7 @@ func (tx *Tx) Commit() error {
 			return err
 		}
 	}
-	seq, err := tx.t.Commit()
+	seq, err := tx.t.CommitOrdered(done)
 	if err != nil {
 		code := CodeInternal
 		if err == txn.ErrReadOnly {

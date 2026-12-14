@@ -269,7 +269,11 @@ func (e *Engine) Close() error {
 // openDB opens a database on store s, with its blob store in blobDir
 // ("" for one in memory).
 func openDB(e *Engine, name string, s storage.Store, bp blobPlace) (*DB, error) {
-	cat, err := catalog.Load(s, 0)
+	version, err := storedCatalog(s.Get)
+	if err != nil {
+		return nil, err
+	}
+	cat, err := catalog.Load(s, version)
 	if err != nil {
 		return nil, wrap(CodeInternal, err)
 	}

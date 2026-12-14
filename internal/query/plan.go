@@ -171,7 +171,11 @@ type topN struct {
 	// partial: entities without a value for the sort key aren't in the
 	// index. They sort last (descending), so they matter only when the
 	// index runs out first; the level then scans instead.
-	partial bool
+	partial  bool
+	answered []lang.Expr // conditions the range holds exactly
+	// tiesInOrder: rows equal on the sort key come in ID order, as the
+	// result wants them, so reading can stop in the middle of them.
+	tiesInOrder bool
 }
 
 // A cond is one condition of the leading where steps, with the source
@@ -412,7 +416,7 @@ func (pc *planner) size(kind string, limit int) (int, error) {
 	if ok && (c.exact || c.n >= limit) {
 		return min(c.n, limit), nil
 	}
-	n, err := pc.x.tx.CountEntitiesUpTo(kind, limit)
+	n, err := pc.x.tx.EstimateEntities(kind, limit)
 	if err != nil {
 		return 0, fail(pc.pl, err)
 	}
@@ -642,7 +646,7 @@ func (pc *planner) paths(lv *level, facts []fact) ([]*path, error) {
 		if !ok {
 			continue
 		}
-		c, err := x.countRanges(a, rs)
+		c, err := x.countRanges(lv.kind, a, rs)
 		if err != nil {
 			return nil, fail(pc.pl, err)
 		}
@@ -875,12 +879,13 @@ func (pc *planner) topN(p *plan) error {
 			if !ok {
 				continue
 			}
-			rs, _, ok := x.indexProbe(ip, nil)
+			rs, answered, ok := x.indexProbe(ip, nil)
 			if !ok || len(rs) != 1 {
 				continue
 			}
 			if p.top == nil || len(a.Keys) < len(p.top.acc.Keys) {
-				p.top = &topN{acc: a, rng: rs[0], desc: key.Desc, n: n, sort: key.Expr, partial: partial}
+				p.top = &topN{acc: a, rng: rs[0], desc: key.Desc, n: n, sort: key.Expr, partial: partial, answered: answered,
+					tiesInOrder: !key.Desc && len(srt.Keys) == 1 && j == len(a.Keys)-1 && exactKeyType(lv.kind, k) != nil}
 			}
 		}
 	}
@@ -1214,15 +1219,12 @@ func (pk probeKeys) fraction(st *engine.KindStats, a *engine.Access) (float64, b
 	return frac, true
 }
 
-// countRanges counts index entries in ranges, up to probeCap.
-func (x *executor) countRanges(a *engine.Access, rs []keyRange) (int, error) {
+// countRanges counts a kind's index entries in ranges, up to probeCap.
+func (x *executor) countRanges(k *model.Kind, a *engine.Access, rs []keyRange) (int, error) {
 	n := 0
 	for _, r := range rs {
-		err := x.tx.ScanAccess(a, r.lo, r.hi, false, func(value.ID) bool {
-			n++
-			return n < probeCap
-		})
-		if err != nil || n >= probeCap {
+		c, err := x.tx.EstimateRange(k.ID, a, r.lo, r.hi, probeCap-n)
+		if n += c; err != nil || n >= probeCap {
 			return n, err
 		}
 	}
@@ -1288,23 +1290,24 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 			return nil
 		}
 		lv := p.levels[i]
-		find := x.candidates
-		if i > 0 {
-			find = x.levelCandidates
+		each := func(id value.ID) error {
+			nr, keep, err := x.bindLevel(pl, lv, r, id)
+			if err != nil || !keep {
+				return err
+			}
+			return walk(i+1, nr)
 		}
-		ids, err := find(pl, lv, &lang.Frame{Row: r.vars})
+		f := &lang.Frame{Row: r.vars}
+		if i == 0 {
+			return x.eachFirst(pl, lv, f, each)
+		}
+		ids, err := x.levelCandidates(pl, lv, f)
 		if err != nil {
 			return err
 		}
 		for _, id := range ids {
-			nr, keep, err := x.bindLevel(pl, lv, r, id)
-			if err != nil {
+			if err := each(id); err != nil {
 				return err
-			}
-			if keep {
-				if err := walk(i+1, nr); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
@@ -1473,10 +1476,61 @@ func (x *executor) candidates(pl *lang.Pipeline, lv *level, f *lang.Frame) ([]va
 	return slices.Compact(ids), nil
 }
 
+// eachFirst calls fn with the first level's entities in ID order, like
+// candidates, until it fails. A scan, and an index range with a value for
+// every key, hold their entities in that order already, so they are read
+// only as far as fn wants: claiming one of 100,000 pending tasks
+// (find … | where t.status = "pending" | limit 1 | update …) reads one.
+func (x *executor) eachFirst(pl *lang.Pipeline, lv *level, f *lang.Frame, fn func(value.ID) error) error {
+	p := lv.path
+	switch p.how {
+	case pathScan:
+		lv.skip = nil
+		return x.scanEach(pl, lv, fn)
+	case pathIndex:
+		rs, answered, ok := p.ranges, p.answered, true
+		if !p.fixed {
+			rs, answered, ok = x.indexProbe(p.ix, f)
+		}
+		if !ok || len(rs) != 1 || len(p.ix.eqs) != len(p.acc.Keys) {
+			break
+		}
+		lv.skip = answered
+		var stop error
+		err := x.tx.ScanAccess(p.acc, rs[0].lo, rs[0].hi, false, func(id value.ID) bool {
+			stop = fn(id)
+			return stop == nil
+		})
+		if stop != nil {
+			return stop
+		}
+		return fail(pl, err)
+	}
+	ids, err := x.candidates(pl, lv, f)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := fn(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // scanLevel lists every entity of a level's kind, or every visible
 // entity for a kindless variable.
 func (x *executor) scanLevel(pl *lang.Pipeline, lv *level) ([]value.ID, error) {
 	var ids []value.ID
+	err := x.scanEach(pl, lv, func(id value.ID) error {
+		ids = append(ids, id)
+		return nil
+	})
+	return ids, err
+}
+
+// scanEach is scanLevel an entity at a time, until fn fails.
+func (x *executor) scanEach(pl *lang.Pipeline, lv *level, fn func(value.ID) error) error {
 	var stop error
 	filter := lv.kv.Kind == "" && x.ctx.Access != nil
 	err := x.tx.Entities(lv.kv.Kind, func(id value.ID) bool {
@@ -1489,13 +1543,13 @@ func (x *executor) scanLevel(pl *lang.Pipeline, lv *level) ([]value.ID, error) {
 				return stop == nil
 			}
 		}
-		ids = append(ids, id)
-		return true
+		stop = fn(id)
+		return stop == nil
 	})
 	if stop != nil {
-		return nil, stop
+		return stop
 	}
-	return ids, fail(pl, err)
+	return fail(pl, err)
 }
 
 // runTop reads a single variable in index order until it has the rows
@@ -1508,6 +1562,7 @@ func (x *executor) runTop(pl *lang.Pipeline, p *plan) (out []srow, done bool, er
 	if t.n == 0 {
 		return nil, true, nil
 	}
+	lv.skip = t.answered
 	clean := 0
 	var last value.Value
 	stopped := false
@@ -1538,6 +1593,9 @@ func (x *executor) runTop(pl *lang.Pipeline, p *plan) (out []srow, done bool, er
 				v, err := x.ev.EvalLazy(t.sort, &lang.Frame{Row: r.vars})
 				if err == nil {
 					last, stopped = v, true
+					if t.tiesInOrder && !longValue(v) {
+						return false // the ties left have later IDs
+					}
 				}
 			}
 		}

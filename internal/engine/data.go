@@ -3,6 +3,7 @@ package engine
 import (
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/sandgorgon/polydb/internal/keys"
 	"github.com/sandgorgon/polydb/internal/model"
@@ -767,6 +768,84 @@ func (tx *Tx) CountEntities(kind string) (int, error) {
 		return 0, tx.unknownKind(kind)
 	}
 	return tx.count(keys.Members(k.ID))
+}
+
+// EstimateEntities is CountEntitiesUpTo for a plan's estimates: for a
+// kind of many entities it returns the last count while the kind has
+// changed little since, because counting thousands to plan a statement
+// that reads one would be most of its work.
+func (tx *Tx) EstimateEntities(kind string, max int) (int, error) {
+	k, ok := tx.Catalog().Kind(kind)
+	if !ok {
+		return tx.CountEntitiesUpTo(kind, max)
+	}
+	return tx.estimate(k.ID, "", max, func() (int, error) { return tx.CountEntitiesUpTo(kind, max) })
+}
+
+// EstimateRange is EstimateEntities for the entities of kind that an
+// index holds between two keys (ScanAccess).
+func (tx *Tx) EstimateRange(kind value.ID, a *Access, lower, upper []byte, max int) (int, error) {
+	key := string(a.prefix) + "|" + string(lower) + "|" + string(upper)
+	return tx.estimate(kind, key, max, func() (n int, err error) {
+		err = tx.ScanAccess(a, lower, upper, false, func(value.ID) bool {
+			n++
+			return n < max
+		})
+		return n, err
+	})
+}
+
+// What estimate remembers.
+const (
+	rememberSize = 1000 // the smallest count worth it
+	maxSizes     = 1000 // then it starts over
+)
+
+// sizes are the last counts behind estimates, by what they count.
+type sizes struct {
+	mu sync.Mutex
+	m  map[sizeOf]size
+}
+
+type sizeOf struct {
+	kind value.ID
+	rng  string // "" for the whole kind
+}
+
+// size is a count made when the kind had changed changes times: exactly
+// n, or at least n.
+type size struct {
+	n       int
+	all     bool // counted to the end
+	changes int64
+}
+
+// estimate returns the last count of rng while its kind has changed
+// little since, or counts up to max.
+func (tx *Tx) estimate(kind value.ID, rng string, max int, count func() (int, error)) (int, error) {
+	z, key := &tx.db.sizes, sizeOf{kind, rng}
+	changes := tx.db.changes(kind).Load()
+	z.mu.Lock()
+	s, ok := z.m[key]
+	z.mu.Unlock()
+	d := changes - s.changes // negative once a new sample has reset the counter
+	if ok && (s.n >= max || s.all) && d >= 0 && d <= int64(s.n/10) {
+		return min(s.n, max), nil
+	}
+	n, err := count()
+	if err == nil && (n >= rememberSize || ok) {
+		z.mu.Lock()
+		if z.m == nil || len(z.m) >= maxSizes {
+			z.m = map[sizeOf]size{}
+		}
+		if n >= rememberSize {
+			z.m[key] = size{n: n, all: n < max, changes: changes}
+		} else {
+			delete(z.m, key)
+		}
+		z.mu.Unlock()
+	}
+	return n, err
 }
 
 // CountEntitiesUpTo counts the entities of a kind, or every entity for

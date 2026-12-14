@@ -31,6 +31,19 @@ directory. Text indexes are as in 1.1.
 
 ### Changed
 
+- **Many workers can share a queue, a counter or a table of tasks.** A
+  data statement outside a transaction no longer fails with `conflict`
+  when another session changes the same data: it runs again by itself,
+  in line. With 8 workers on one queue, pops went from 600 a second (and
+  9,000 conflicts) to 6,000, and to 14,000 with 64 workers. Claiming a
+  task through an index (`find Task t | where t.status = "pending" |
+  limit 1 | update …`) went from 45 a second to 5,700 with 100,000
+  pending, and no longer slows down as tasks are done.
+- **`limit` and `sort … limit` stop earlier**: a lookup that gives every
+  key of an index a value, and a scan, read only as many entries as the
+  limit needs, and rows that tie on the sort key aren't all read.
+- **Data changed very often is read faster**: a scan no longer steps
+  through every old version of a key still in memory.
 - **Large queues, sets and maps change fast.** With 100,000 items, a
   `push`, a `pop`, `m["k"] = 1` or `s ++= {5}` takes about 45 µs instead
   of 60 to 90 ms, because only the items it touches are written. So does
@@ -62,6 +75,9 @@ directory. Text indexes are as in 1.1.
 
 ### Fixed
 
+- A transaction that began at the very moment a definition change was
+  being committed could, rarely, write data following the old
+  definition.
 - **Reading an entity with a list, set, map or queue while its kind was
   being altered in the background** could panic: a server answered
   `internal`, and a program embedding PolyDB could crash. Kinds of over

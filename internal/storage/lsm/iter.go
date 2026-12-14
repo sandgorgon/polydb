@@ -100,6 +100,24 @@ func (m *mergeIter) next() {
 	}
 }
 
+// pass moves every source that is at key on to its next key (forward
+// only).
+func (m *mergeIter) pass(key []byte) {
+	after := append(bytes.Clone(key), 0)
+	live := m.h.its[:0]
+	for _, it := range m.h.its {
+		if bytes.Equal(it.Key(), key) {
+			it.SeekGE(after)
+		}
+		if it.Valid() {
+			live = append(live, it)
+		}
+	}
+	clear(m.h.its[len(live):])
+	m.h.its = live
+	heap.Init(&m.h)
+}
+
 func (m *mergeIter) err() error {
 	for _, it := range m.iters {
 		if err := it.Err(); err != nil {
@@ -114,6 +132,10 @@ func (m *mergeIter) close() {
 		it.Close()
 	}
 }
+
+// maxSteps is how many versions of a key a forward scan steps through
+// before it seeks past the rest.
+const maxSteps = 8
 
 // userIter is the storage.Iterator over a snapshot: for each user key in
 // the bounds it yields the newest version at or below the snapshot,
@@ -130,7 +152,13 @@ type userIter struct {
 	key, value []byte
 	err        error
 	release    func()
+	buf        []byte // the key being looked at
+	skipped    int    // keys passed over: deleted, or too new for snap
 }
+
+// Skipped returns how many keys in the bounds the iterator has passed
+// over because the snapshot doesn't hold them.
+func (it *userIter) Skipped() int { return it.skipped }
 
 func (it *userIter) deleted(key []byte, seq uint64) bool {
 	for _, t := range it.tombstones {
@@ -161,24 +189,33 @@ func (it *userIter) Next() bool {
 		}
 		// Sources may reuse their buffers when they move on, so keep
 		// copies.
-		key := bytes.Clone(top.Key())
+		it.buf = append(it.buf[:0], top.Key()...)
+		key := it.buf
 		// Gather this key's versions and pick the newest visible one. In
 		// reverse they arrive oldest first, so all are looked at.
 		var bestSeq uint64
 		var bestKind uint8
 		var bestValue []byte
 		found := false
-		for it.m.valid() && bytes.Equal(it.m.top().Key(), key) {
+		for n := 1; it.m.valid() && bytes.Equal(it.m.top().Key(), key); n++ {
 			e := it.m.top()
 			if seq := e.Seq(); seq <= it.snap && (!found || seq > bestSeq) {
 				bestSeq, bestKind, bestValue, found = seq, e.Kind(), bytes.Clone(e.Value()), true
 			}
+			// Going forward the newest comes first, so once one is
+			// visible the rest don't matter. A key changed often may have
+			// thousands: after a few, a seek past them costs less.
+			if found && !it.reverse && n >= maxSteps {
+				it.m.pass(key)
+				break
+			}
 			it.m.next()
 		}
 		if !found || bestKind == kindDelete || it.deleted(key, bestSeq) {
+			it.skipped++
 			continue
 		}
-		it.key, it.value = key, bestValue
+		it.key, it.value = bytes.Clone(key), bestValue
 		return true
 	}
 	if err := it.m.err(); err != nil {

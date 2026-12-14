@@ -36,6 +36,14 @@ var (
 	ErrDone     = errors.New("txn: transaction already committed or rolled back")
 )
 
+// Conflict is the error a conflicting commit fails with; it wraps
+// ErrConflict. Key is a key both transactions touched, which tells apart
+// conflicts over different data.
+type Conflict struct{ Key []byte }
+
+func (*Conflict) Error() string { return ErrConflict.Error() }
+func (*Conflict) Unwrap() error { return ErrConflict }
+
 // span is a key range [lo, hi); hi nil means unbounded.
 type span struct{ lo, hi []byte }
 
@@ -61,6 +69,7 @@ type Manager struct {
 	active map[*Txn]uint64 // read-write transactions and their start seq
 	open   map[*Txn]uint64 // every open transaction and its snapshot's seq
 	hook   func(seq uint64, keys [][]byte)
+	gaps   gaps // gaps.go
 }
 
 // NewManager returns a transaction manager for s.
@@ -82,9 +91,27 @@ func (m *Manager) OnCommit(fn func(seq uint64, keys [][]byte)) {
 
 // Begin starts a transaction.
 func (m *Manager) Begin(readOnly bool) *Txn {
+	return m.begin(readOnly, m.store.Snapshot)
+}
+
+// BeginLatest starts a read-write transaction that also sees commits
+// still being made durable. It conflicts far less than one from Begin
+// when many transactions change the same keys, each seeing the one before
+// it without waiting for its sync. The caller must not act on what it
+// read, not even to report an error, before Commit or Settle returns nil.
+func (m *Manager) BeginLatest() *Txn {
+	if l, ok := m.store.(storage.Later); ok {
+		t := m.begin(false, l.Latest)
+		t.later = l
+		return t
+	}
+	return m.Begin(false)
+}
+
+func (m *Manager) begin(readOnly bool, snap func() storage.Snapshot) *Txn {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t := &Txn{m: m, snap: m.store.Snapshot(), readOnly: readOnly, writes: map[string]*entry{}}
+	t := &Txn{m: m, snap: snap(), readOnly: readOnly, writes: map[string]*entry{}}
 	if !readOnly {
 		m.active[t] = t.snap.Seq()
 	}
@@ -144,6 +171,16 @@ type Txn struct {
 	points     map[string]struct{} // guarded single keys
 
 	cursors []*Cursor
+	later   storage.Later // set by BeginLatest, if its snapshot may not be durable
+}
+
+// Settle waits until everything the transaction could read is durable. It
+// may be called after Rollback.
+func (t *Txn) Settle() error {
+	if t.later == nil {
+		return nil
+	}
+	return t.later.WaitVisible(t.snap.Seq())
 }
 
 // Seq returns the sequence number of the snapshot the transaction reads.
@@ -365,7 +402,13 @@ func (t *Txn) Rollback() {
 // Commit applies the transaction's writes atomically and returns the
 // commit's sequence number. A read-only transaction, or one with no writes,
 // commits without writing and returns its snapshot's sequence number.
-func (t *Txn) Commit() (uint64, error) {
+func (t *Txn) Commit() (uint64, error) { return t.CommitOrdered(nil) }
+
+// CommitOrdered is Commit, and calls ordered, if not nil, when the commit
+// has its place in the order but may not be durable yet: a transaction
+// from BeginLatest that starts then sees it. It isn't called if the
+// commit conflicts or writes nothing.
+func (t *Txn) CommitOrdered(ordered func()) (uint64, error) {
 	if t.done {
 		return 0, ErrDone
 	}
@@ -376,7 +419,7 @@ func (t *Txn) Commit() (uint64, error) {
 	if t.readOnly || (len(t.writes) == 0 && len(t.ranges) == 0) {
 		seq := t.snap.Seq()
 		t.Rollback()
-		return seq, nil
+		return seq, t.Settle()
 	}
 	t.done = true
 	t.closeCursors()
@@ -401,10 +444,13 @@ func (t *Txn) Commit() (uint64, error) {
 	m.mu.Lock()
 	start := m.active[t]
 	for _, rec := range m.log {
-		if rec.seq > start && t.conflicts(rec) {
+		if rec.seq <= start {
+			continue
+		}
+		if key := t.conflicts(rec); key != nil {
 			m.finish(t)
 			m.mu.Unlock()
-			return 0, ErrConflict
+			return 0, &Conflict{Key: key}
 		}
 	}
 	// With a Preparer, the order and the conflict record are settled under
@@ -424,9 +470,13 @@ func (t *Txn) Commit() (uint64, error) {
 		return 0, err
 	}
 	m.log = append(m.log, commitRecord{seq: seq, keys: keys, ranges: t.ranges})
+	m.gaps.written(t, keys)
 	m.finish(t)
 	hook := m.hook
 	m.mu.Unlock()
+	if ordered != nil {
+		ordered()
+	}
 	if err := commit(); err != nil {
 		return 0, err
 	}
@@ -436,27 +486,27 @@ func (t *Txn) Commit() (uint64, error) {
 	return seq, nil
 }
 
-// conflicts reports whether rec wrote anything t wrote or guarded. Its
+// conflicts returns a key that rec wrote and t wrote or guarded, or nil. Its
 // cost is linear in what rec wrote, plus a binary search per range, so
 // big transactions committing side by side stay cheap.
-func (t *Txn) conflicts(rec commitRecord) bool {
+func (t *Txn) conflicts(rec commitRecord) []byte {
 	for _, k := range rec.keys {
 		if _, ok := t.writes[string(k)]; ok {
-			return true
+			return k
 		}
 		if _, ok := t.points[string(k)]; ok {
-			return true
+			return k
 		}
 	}
 	// rec.keys are sorted: find the first at or after each range's start.
 	for _, s := range slices.Concat(t.guards, t.ranges) {
-		i, _ := slices.BinarySearchFunc(rec.keys, s.lo, bytes.Compare)
+		i := searchKeys(rec.keys, s.lo)
 		if i < len(rec.keys) && s.has(rec.keys[i]) {
-			return true
+			return rec.keys[i]
 		}
 		for _, r := range rec.ranges {
 			if s.overlaps(r) {
-				return true
+				return nonNil(r.lo)
 			}
 		}
 	}
@@ -467,12 +517,19 @@ func (t *Txn) conflicts(rec commitRecord) bool {
 			for _, ks := range [][]string{writes, points} {
 				i, _ := slices.BinarySearchFunc(ks, r.lo, func(k string, lo []byte) int { return bytes.Compare([]byte(k), lo) })
 				if i < len(ks) && r.has([]byte(ks[i])) {
-					return true
+					return []byte(ks[i])
 				}
 			}
 		}
 	}
-	return false
+	return nil
+}
+
+// searchKeys returns the index of the first of the sorted keys at or
+// after lo.
+func searchKeys(keys [][]byte, lo []byte) int {
+	i, _ := slices.BinarySearchFunc(keys, lo, bytes.Compare)
+	return i
 }
 
 func (t *Txn) sortedKeys() []string {

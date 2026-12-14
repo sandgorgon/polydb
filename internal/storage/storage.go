@@ -94,6 +94,20 @@ type Preparer interface {
 	Prepare(b *Batch) (seq uint64, commit func() error, err error)
 }
 
+// Later is implemented by stores whose batches become visible some time
+// after Prepare orders them. It lets a transaction build on commits that
+// are still being made durable: they come before its own, so once its own
+// is durable they are too.
+type Later interface {
+	// Latest returns a view that includes every prepared batch, visible
+	// or not. What it shows must not be acted on outside the store before
+	// WaitVisible returns nil for its sequence number.
+	Latest() Snapshot
+	// WaitVisible waits until the batch numbered seq is durable and
+	// visible, and fails if it never will be.
+	WaitVisible(seq uint64) error
+}
+
 // OpKind is the kind of a batch operation.
 type OpKind uint8
 
