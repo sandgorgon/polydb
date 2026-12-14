@@ -142,8 +142,10 @@ func TestItemsConflict(t *testing.T) {
 // History keeps whole versions of a collection stored by item, and the
 // past reads right after it changes and after its entity is deleted.
 func TestItemsHistory(t *testing.T) {
-	now := clock
-	eng := must(Open(Options{Now: func() time.Time { return now }, HistorySweep: -1, StatsRefresh: -1, ItemThreshold: 4}))
+	// The database reads the clock in the background too.
+	var now atomic.Pointer[time.Time]
+	now.Store(&clock)
+	eng := must(Open(Options{Now: func() time.Time { return *now.Load() }, HistorySweep: -1, StatsRefresh: -1, ItemThreshold: 4}))
 	defer eng.Close()
 	db := must(eng.CreateDatabase("d"))
 	defineQ(t, db, true)
@@ -151,8 +153,9 @@ func TestItemsHistory(t *testing.T) {
 	var times []time.Time
 	step := func(fn func(tx *Tx) error) {
 		t.Helper()
-		times = append(times, now)
-		now = now.Add(time.Minute)
+		times = append(times, *now.Load())
+		next := now.Load().Add(time.Minute)
+		now.Store(&next)
 		update(t, db, fn)
 	}
 	for i := range 8 {
@@ -167,7 +170,7 @@ func TestItemsHistory(t *testing.T) {
 	byItem(t, db, 2)
 	step(func(tx *Tx) error { return tx.Delete(id) })
 	byItem(t, db, 0)
-	times = append(times, now)
+	times = append(times, *now.Load())
 	check := func(at int, field, want string) {
 		t.Helper()
 		db.View(func(tx *Tx) error {
