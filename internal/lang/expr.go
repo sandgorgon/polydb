@@ -203,7 +203,12 @@ func (p *parser) postfix() (Expr, error) {
 		switch {
 		case p.accept("."):
 			var n string
-			if n, err = p.name("a field name"); err == nil {
+			if p.accept("format") { // a keyword, and a part of an image: p.photo.format
+				n = "format"
+			} else {
+				n, err = p.name("a field name")
+			}
+			if err == nil {
 				x = &FieldExpr{at, x, n}
 			}
 		case p.accept("::"):

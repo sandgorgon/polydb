@@ -107,6 +107,20 @@ var age *int64 // nil when the person has no age
 err := rows.Scan(&age)
 ```
 
+A column scanned into an `any` holds the PolyDB value as it is, such as
+a `value.Int`, so a `null` there is `value.Null`, not Go's `nil`. Test
+for it with `value.IsNull`:
+
+```go
+var x any
+if err := rows.Scan(&x); err != nil {
+	return err
+}
+if v, ok := x.(value.Value); ok && value.IsNull(v) {
+	// the column is null
+}
+```
+
 A script with several queries returns several result sets: read one
 with `Next`, then move on with `rows.NextResultSet()`.
 

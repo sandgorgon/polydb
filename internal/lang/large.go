@@ -3,6 +3,7 @@ package lang
 import (
 	"bufio"
 	"bytes"
+	"image"
 	"io"
 	"strings"
 	"unicode/utf8"
@@ -34,6 +35,43 @@ func content(v value.Value) (r io.ReaderAt, n int64, ok bool) {
 		return bytes.NewReader(b), int64(len(b)), true
 	}
 	return nil, 0, false
+}
+
+// imagePart evaluates x.name for an image (spec/types.md §5). A lazy
+// image's format and size are read from its header; only data loads it.
+func (ev *Evaluator) imagePart(e Expr, x value.Value, name string) (value.Value, bool, error) {
+	if _, ok := imageParts[name]; !ok {
+		return nil, false, runErr(e, "unknown_field", "images have no part %s; they have format, width, height and data", name)
+	}
+	if name == "data" {
+		v, err := ev.Load(e, x)
+		if err != nil {
+			return nil, false, err
+		}
+		im := v.(value.Image)
+		b, err := value.NewBytes(im.Data(), "image/"+im.Format())
+		return b, err == nil, err
+	}
+	var format string
+	var width, height int
+	switch x := x.(type) {
+	case value.Image:
+		format, width, height = x.Format(), x.Width(), x.Height()
+	case value.Lazy:
+		// Package value registers the decoders.
+		c, f, err := image.DecodeConfig(bufio.NewReaderSize(io.NewSectionReader(x.Src, 0, x.Len()), pieceSize))
+		if err != nil {
+			return nil, false, runErr(e, "internal", "reading %s: %v", x, err)
+		}
+		format, width, height = f, c.Width, c.Height
+	}
+	switch name {
+	case "width":
+		return value.Int(width), true, nil
+	case "height":
+		return value.Int(height), true, nil
+	}
+	return value.MustText(format), true, nil
 }
 
 // standIn returns an empty value of a lazy text or bytes value's type,

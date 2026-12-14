@@ -363,8 +363,28 @@ func (c *checker) member(at Pos, x Static, name string) (Static, error) {
 		}
 		return valueOf(value.OptionalOf(t)), nil
 	}
+	if r := value.Required(x.Type); r.Code == value.CodeImage {
+		// Only here, not in memberType: the parts can be read, not assigned.
+		t, ok := imageParts[name]
+		if !ok {
+			return Static{}, errAt(at, "unknown_field", "images have no part %s%s; they have format, width, height and data",
+				name, didYouMean(name, slices.Sorted(maps.Keys(imageParts))))
+		}
+		if x.Type.Optional {
+			t = value.OptionalOf(t)
+		}
+		return valueOf(t), nil
+	}
 	t, err := memberType(at, x.Type, name)
 	return valueOf(t), err
+}
+
+// imageParts are the parts of an image value (spec/types.md §5).
+var imageParts = map[string]*value.Type{
+	"format": value.TypeText,
+	"width":  value.TypeInt,
+	"height": value.TypeInt,
+	"data":   value.TypeBytes,
 }
 
 // memberType returns the type of v.name for a value of type t: a record

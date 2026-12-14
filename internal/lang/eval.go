@@ -197,7 +197,7 @@ func (ev *Evaluator) eval(e Expr, f *Frame) (value.Value, error) {
 	case *Between:
 		return ev.between(e, f)
 	case *FieldExpr:
-		x, err := ev.Eval(e.X, f)
+		x, err := ev.EvalLazy(e.X, f)
 		if err != nil {
 			return nil, err
 		}
@@ -343,7 +343,8 @@ func nodeID(v value.Value) (value.ID, bool) {
 }
 
 // member evaluates x.name: a field of an entity (following refs), a
-// property of a relation, a record field or a map entry.
+// property of a relation, a record field, a map entry or a part of an
+// image. x may be lazy.
 func (ev *Evaluator) member(e Expr, x value.Value, name string) (value.Value, error) {
 	v, _, err := ev.memberOK(e, x, name)
 	return v, err
@@ -361,6 +362,9 @@ func (ev *Evaluator) memberOK(e Expr, x value.Value, name string) (value.Value, 
 	case value.Map:
 		v, ok := x.Get(value.MustText(name))
 		return orNull(v), ok, nil
+	}
+	if x != nil && x.Code() == value.CodeImage {
+		return ev.imagePart(e, x, name)
 	}
 	if value.IsNull(x) {
 		return value.Null, false, nil
@@ -444,7 +448,7 @@ func (ev *Evaluator) metaExpr(e *MetaExpr, f *Frame) (value.Value, error) {
 func (ev *Evaluator) present(e Expr, f *Frame) (value.Value, bool, error) {
 	switch x := e.(type) {
 	case *FieldExpr:
-		owner, err := ev.Eval(x.X, f)
+		owner, err := ev.EvalLazy(x.X, f)
 		if err != nil {
 			return nil, false, err
 		}

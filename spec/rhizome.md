@@ -512,6 +512,7 @@ p ~mentions~> x.title            // ending at a field
 - The kind after an arrow is optional. Leaving it out matches any kind.
 - **Multi-hop paths never visit the same entity twice** (no cycles).
 - `follow` and `match` can bind the whole path: `| follow path pth = p ~knows*1..3~> f`, then `len(pth)` and `nodes(pth)`.
+- **Relations to fields:** a node without a field stands for an entity, so `p ~mentions~> x` doesn't match relations that lead to a field; `p ~mentions~> x.title` does. A query whose node reached only fields gets a warning that says so.
 - **`follow` vs `match`:** `follow` can only add new variables at the end of a pattern. `match` can connect variables that are already bound and so check whole shapes (triangles, shared neighbours).
 
 ### 7.4 A complete example
@@ -1023,7 +1024,7 @@ cmp_tail       = ( "=" | "!=" | "<" | "<=" | ">" | ">=" ) add_expr
 add_expr       = mul_expr { ( "+" | "-" | "++" | "--" ) mul_expr } ;
 mul_expr       = unary { ( "*" | "/" | "%" ) unary } ;
 unary          = "-" unary | postfix ;
-postfix        = primary { "." ident | "::" meta_name | "[" expr "]" | "->" doc_step } ;
+postfix        = primary { "." ( ident | "format" ) | "::" meta_name | "[" expr "]" | "->" doc_step } ;
 meta_name      = ident | ? any keyword ? ;      (* ::kind, ::doc, ::from, ::to *)
 doc_step       = ident | text_lit | "[" expr "]"
                | "@" ( ident | text_lit ) ;     (* xml attribute *)

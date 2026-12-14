@@ -119,3 +119,22 @@ pop 10 from @alice.inbox;
 // => ["low"]
 pop @alice.inbox;
 // => null
+
+// A pattern that reaches only fields says how to follow to them.
+define kind Memo { title: text, body: text };
+create Memo @m1 { title: "one", body: "b" };
+create Memo @m2 { title: "two", body: "b" };
+relate @m1 ~cites~> @m2.body;
+find @m1 as x | follow x ~cites~> y | show y.title;
+// => (none)
+// warning: write y.body
+find @m1 as x | follow x ~cites~> Memo y | limit 1 | show y.title;
+// => (none)
+// warning: write y.body
+find @m1 as x | follow x ~cites~> y.body | show y.title;
+// => "two"
+find @m1 as x | follow x ~cites~> Person y | show y.name;
+// => (none)
+relate @m1 ~cites~> @m2;
+find @m1 as x | follow x ~cites~> y | show y.title;
+// => "two"

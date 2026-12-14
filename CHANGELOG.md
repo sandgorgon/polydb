@@ -3,6 +3,22 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
+## 1.1.1 (unreleased)
+
+### Fixed
+
+- **The parts of an image can be read in queries**, as the spec says:
+  `p.photo.format`, `p.photo.width`, `p.photo.height` and
+  `p.photo.data`. Before, they were a `type` error. The format and size
+  of a large image are read from its header, without loading it.
+- **Following relations that lead to a field** with a pattern that names
+  an entity (`follow p ~mentions~> x`) matches nothing, which looked like
+  missing data. The result now has a warning that says to write
+  `x.title`.
+- The spec named a function that isn't public for adding base document
+  formats in Go: it is `value.RegisterFormat`. The embedding guide now
+  says that a `null` scanned into an `any` is `value.Null`, not `nil`.
+
 ## 1.1.0 (2026-12-08)
 
 ### Upgrading

@@ -161,6 +161,7 @@ func Exec(ctx *Context, s lang.Stmt) (*Result, error) {
 		}
 	}
 	res.Warnings = append(res.Warnings, info.Warnings...)
+	res.Warnings = append(res.Warnings, x.endWarnings()...)
 	return res, nil
 }
 
@@ -228,6 +229,8 @@ type executor struct {
 
 	budget *lang.Budget // the statement's working memory (memory.go)
 	bound  int64        // rows bound since the last stage's count
+
+	ends []*nodeEnd // what follow and match patterns reached
 }
 
 // can reports whether the user may do p on entities of kind.

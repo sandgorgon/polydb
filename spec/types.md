@@ -151,7 +151,7 @@ An `image` value has these parts:
 - **On write**, the header is decoded (`image.DecodeConfig`) to check the format and read the dimensions. If the data isn't a supported format, the write is rejected; store it as `bytes` instead.
 - Decoders: standard library for png, jpeg and gif; `golang.org/x/image` for webp, bmp and tiff. webp is decode-only, so PolyDB can't create new webp images, but it can store and read them.
 - The original bytes are never re-encoded, so images round-trip exactly.
-- Rhizome can read the parts directly: `p.photo.width`, `p.photo.format`.
+- Rhizome can read the parts directly: `p.photo.width`, `p.photo.format`, `p.photo.data`. They can't be assigned. Parts of a null image are null. Reading the format or the size of a large image reads only its header.
 - Equality compares `data` only.
 - Thumbnails and other derived images are out of scope for v1.
 
@@ -173,7 +173,7 @@ A format is a named entry in a database's catalog. There are two kinds:
 
 1. **Base formats** define syntax. Each one is Go code that validates text and parses it into a tree of PolyDB values.
    - Built in: `json`, `xml`, `csv`, `tsv`.
-   - More can be added in Go through the engine API (`engine.RegisterFormat`) by building a custom server. They can't be defined in Rhizome, because parsing a new syntax needs real code.
+   - More can be added in Go with `value.RegisterFormat`, in a program that embeds PolyDB. The format is then available to every database the program opens; a program that opens the same data without registering it still gets the documents' text, but can't query inside them. They can't be defined in Rhizome, because parsing a new syntax needs real code.
 2. **Derived formats** add rules on top of a base format, and *are* defined in Rhizome. For example:
 
    ```

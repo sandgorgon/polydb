@@ -15,7 +15,7 @@ import (
 var Version = ""
 
 // dev is the version a build from a checkout reports.
-const dev = "1.1.0-dev"
+const dev = "1.1.1-dev"
 
 // String returns the version, for example "1.1.0" or "1.1.0-dev".
 func String() string {

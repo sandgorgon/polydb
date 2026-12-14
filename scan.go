@@ -129,7 +129,8 @@ func ParamValues(p Params) (map[string]value.Value, error) {
 
 // Scan copies cells into dest, converting as needed:
 //
-//   - *any, *value.Value: the cell as is (a *Blob stays a *Blob for *any)
+//   - *any, *value.Value: the cell as is (a *Blob stays a *Blob for *any);
+//     null is value.Null, not nil: test for it with value.IsNull
 //   - *string: text (and other values as their literal form)
 //   - *int, *int64: int; *float64: float or int; *bool: bool
 //   - *[]byte: bytes, text or image data

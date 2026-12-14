@@ -1,0 +1,28 @@
+// Parts of images (spec/types.md §5). The documents' format field holds
+// the bytes of a 4×2 png, since statements have no image literal.
+
+define format pic : json { i: image };
+define kind Photo {
+  name : text,
+  src  : doc<pic>,
+  i    : image? check i is null or i.width <= 100,
+  n    : int default 0
+};
+create Photo { name: "a", src: "{\"i\": \"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAAAAABawyK/AAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=\"}" };
+create Photo { name: "none", src: "{\"i\": \"iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAAAAABawyK/AAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=\"}" };
+find Photo p | where p.name = "a" | update p set i = p.src->i;
+
+find Photo p | where p.name = "a" | show p.i.format, p.i.width, p.i.height, len(p.i.data), p.i.`format` as f;
+// => "png" | 4 | 2 | 68 | "png"
+find Photo p | where p.i.width > 2 | show p.name;
+// => "a"
+find Photo p | where p.name = "none" | show p.i.width, p.i.format, exists(p.i.width);
+// => null | null | false
+find Photo p | where p.name = "a" | show exists(p.i.width);
+// => true
+find Photo p | show p.i.widht;
+// error unknown_field: images have no part widht (did you mean width?); they have format, width, height and data
+find Photo p | update p set i.width = 5;
+// error type
+find Photo p | where p.i is not null | update p set n = p.i.width;
+// affected: 1

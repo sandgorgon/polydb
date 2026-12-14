@@ -992,6 +992,62 @@ func propsMatch(rel *model.Relation, props map[string]value.Value) bool {
 	return true
 }
 
+// nodeEnd is what a pattern node that stands for an entity was reached at.
+type nodeEnd struct {
+	node    *lang.PNode
+	matched bool   // at an entity it matches
+	field   string // at a field: the first one's name
+}
+
+func (x *executor) nodeEnd(pn *lang.PNode) *nodeEnd {
+	for _, e := range x.ends { // a pattern has few nodes
+		if e.node == pn {
+			return e
+		}
+	}
+	e := &nodeEnd{node: pn}
+	x.ends = append(x.ends, e)
+	return e
+}
+
+// noteFieldEnd records that pattern node pn, which stands for an entity,
+// was reached at id, if id is a field of an entity that pn would match
+// and the user may see.
+func (x *executor) noteFieldEnd(pn *lang.PNode, id value.ID) error {
+	e := x.nodeEnd(pn)
+	if e.matched || e.field != "" {
+		return nil // no warning, or one already
+	}
+	nk, ok, err := x.tx.Exists(id)
+	if err != nil || !ok || nk != model.NodeField {
+		return err
+	}
+	f, err := x.tx.FieldByID(id)
+	if err != nil {
+		return err
+	}
+	k, ok, err := x.graph.kindOf(f.Entity)
+	if err != nil || !ok || pn.Kind != "" && (k == nil || k.Name != pn.Kind) {
+		return err
+	}
+	e.field = f.Name
+	return nil
+}
+
+// endWarnings warns about pattern nodes that reached only fields: they
+// match nothing, which is easily taken for missing data.
+func (x *executor) endWarnings() []*lang.Error {
+	var out []*lang.Error
+	for _, e := range x.ends {
+		if e.field == "" || e.matched {
+			continue
+		}
+		out = append(out, &lang.Error{Pos: e.node.Position(), Code: "warning", Msg: "relations lead to the field " + e.field +
+			" here, not to an entity, so " + e.node.Var + " matches nothing; to reach the field, write " + e.node.Var + "." + e.field})
+	}
+	return out
+}
+
 // nodeMatches checks that the node reached is one pattern node pn
 // accepts, binding pn's variable if it is new.
 func (x *executor) nodeMatches(pn *lang.PNode, id value.ID, r prow) (prow, bool, error) {
@@ -1019,11 +1075,17 @@ func (x *executor) nodeMatches(pn *lang.PNode, id value.ID, r prow) (prow, bool,
 		owner = f.Entity
 	}
 	k, ok, err := x.graph.kindOf(owner)
+	if err == nil && !ok && pn.Field == "" {
+		err = x.noteFieldEnd(pn, id)
+	}
 	if err != nil || !ok {
 		return r, false, fail(pn, err)
 	}
 	if pn.Kind != "" && (k == nil || k.Name != pn.Kind) {
 		return r, false, nil
+	}
+	if pn.Field == "" {
+		x.nodeEnd(pn).matched = true
 	}
 	return r.with(pn.Var, value.Ref{Target: owner}), true, nil
 }
