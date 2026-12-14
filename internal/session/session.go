@@ -698,13 +698,15 @@ func (x *statement) in(ctx context.Context, tx *engine.Tx, view *handleView) (*q
 // How a statement in its own transaction is run again after a conflict
 // (auto): nothing of it was written or reported yet, so the caller need
 // not know. One that runs quickly waits its turn for the data it
-// conflicted over; a longer one would hold the others up, so it only
-// tries a few times.
+// conflicted over. A longer one would hold the others up, so it first
+// tries a few times without; a busy machine makes any statement long, so
+// that is no reason to give up.
 const (
 	retryFor     = 10 * time.Second
-	retryQuick   = 100 * time.Millisecond
 	retryLongRun = 3
 )
+
+var retryQuick = 100 * time.Millisecond // changed by tests
 
 // auto runs the statement in its own transaction.
 func (x *statement) auto(ctx context.Context) (*query.Result, error) {
@@ -720,7 +722,8 @@ func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 			turn()
 		}
 	}()
-	for try := 1; ; try++ {
+	longRuns := 0
+	for {
 		began := time.Now()
 		var tx *engine.Tx
 		if again {
@@ -753,11 +756,13 @@ func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 			s.mu.Unlock()
 			return res, nil
 		}
-		long := took > retryQuick
-		if !again || x.waited || !engine.IsConflict(err) || time.Since(start) > retryFor || long && try > retryLongRun {
+		if !again || x.waited || !engine.IsConflict(err) || time.Since(start) > retryFor {
 			return nil, fail(x.st, err)
 		}
-		if !long {
+		if took > retryQuick {
+			longRuns++
+		}
+		if took <= retryQuick || longRuns > retryLongRun {
 			if turn, err = x.db.Turn(ctx, err); err != nil {
 				return nil, fail(x.st, interrupted(ctx, x.settings.Timeout))
 			}

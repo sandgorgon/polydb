@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -195,5 +196,31 @@ func TestUpsertContention(t *testing.T) {
 	}
 	if got, want := fmt.Sprint(res[0].Rows), fmt.Sprintf("[[%d %d]]", distinct, workers*times); got != want || created.Load() != distinct {
 		t.Errorf("got %s with %d created, want %s", got, created.Load(), want)
+	}
+}
+
+// On a busy machine every run of a statement may be a long one. They
+// still take turns rather than fail.
+func TestContentionLongRuns(t *testing.T) {
+	old := retryQuick
+	retryQuick = 0
+	defer func() { retryQuick = old }()
+	eng := memEngine(t)
+	mustExec(t, eng, "", `create database test`)
+	mustExec(t, eng, "test", `define kind C { n: int }; create C { n: 0 }`)
+	const workers, adds = 8, 50
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for range adds {
+				if err := execAs(t, eng, security.AdminUser, "test", `find C c | update c set n += 1`); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got, want := rowsOf(t, eng, "test", `find C c | show c.n`), fmt.Sprint(workers*adds); !strings.Contains(got, want) {
+		t.Errorf("counted %s, want %s", got, want)
 	}
 }

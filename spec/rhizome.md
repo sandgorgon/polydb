@@ -753,7 +753,7 @@ rollback;
 - **Snapshot isolation:** every statement inside a transaction sees the database as it was at `begin`, plus the transaction's own changes.
 - A statement outside `begin`/`commit` is its own transaction (auto-commit).
 - If two transactions change the same data, the one that commits second fails with error `conflict`. It is safe to retry, and the Go client offers an automatic retry helper.
-- **A data statement outside a transaction retries by itself:** when it conflicts, nothing of it was kept or reported, so the database runs it again, in line with others that want the same data. Many sessions can so pop one queue, add to one counter, or claim tasks with `find … | limit 1 | update …`. It fails with `conflict` only after 10 seconds of trying, or after 3 runs of one that takes over 100 ms. It may read a change another session has committed but whose write to disk is still under way; its own result or error is returned only once that write is done.
+- **A data statement outside a transaction retries by itself:** when it conflicts, nothing of it was kept or reported, so the database runs it again, in line with others that want the same data. Many sessions can so pop one queue, add to one counter, or claim tasks with `find … | limit 1 | update …`. It fails with `conflict` only after 10 seconds of trying. (A run that takes over 100 ms isn't repeated in line at first, since the others would wait for it; after 3 such runs it is.) It may read a change another session has committed but whose write to disk is still under way; its own result or error is returned only once that write is done.
 - Definition statements (`define`, `alter`, `drop`) can run inside transactions and roll back like data changes.
 
 ---
