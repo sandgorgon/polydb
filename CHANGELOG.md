@@ -3,7 +3,13 @@
 PolyDB follows [semantic versioning](https://semver.org); what each kind
 of release may change is in [compatibility](docs/compatibility.md).
 
-## Unreleased
+## 1.2.0-rc.1 (2026-12-14, release candidate)
+
+A candidate for 1.2.0, to try before it becomes final. 1.1.0 stays the
+version to use where it matters. Try this one on a copy of your data:
+what is new here may still change before 1.2.0, syntax included, if
+trying it shows a better way. What worked in 1.1 is covered by the usual
+[promise](docs/compatibility.md).
 
 ### Upgrading
 

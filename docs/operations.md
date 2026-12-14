@@ -292,7 +292,7 @@ and old clients keep working with new servers and the other way round
 after upgrading isn't promised; restore from your backups if needed.
 
 Going back stops being possible once a database holds something the
-older version can't read. Since the version after 1.1, that includes any
+older version can't read. Since 1.2, that includes any
 queue, set or map of more than 1,000 items or 64 KiB, any index on a set
 or list field, and any inference rule: the first one written moves the
 data directory, and backups made from then on, to format 2. Version 1.1 then refuses them with `… in format 2, which this

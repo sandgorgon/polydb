@@ -9,6 +9,10 @@ PolyDB follows [semantic versioning](https://semver.org). A version is
 - **Major releases** (1.x → 2.0) may change anything. They are rare, and
   the CHANGELOG says what to do when upgrading.
 
+A **release candidate** (`1.5.0-rc.1`) comes before a larger release, to
+be tried out. The promises below hold for everything in the releases
+before it; what it adds may still change until the final release.
+
 This page lists what "keeps working" means for each part of PolyDB
 throughout version 1.
 
