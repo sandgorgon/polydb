@@ -150,3 +150,50 @@ func TestContention(t *testing.T) {
 	first = open()
 	verify()
 }
+
+// Sessions that upsert the same keys at once make one entity each, and
+// every change counts.
+func TestUpsertContention(t *testing.T) {
+	ctx := context.Background()
+	eng, err := engine.Open(engine.Options{Dir: t.TempDir(), HistorySweep: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	first := New(eng, security.AdminUser)
+	defer first.Close()
+	setup := `create database d; use d; define kind K { key: text unique, n: int };`
+	if _, err := first.Exec(ctx, setup, nil); err != nil {
+		t.Fatal(err)
+	}
+	const workers, times, distinct = 10, 60, 7
+	var created atomic.Int64
+	var wg sync.WaitGroup
+	for w := range workers {
+		s := New(eng, security.AdminUser)
+		defer s.Close()
+		if _, err := s.Exec(ctx, "use d", nil); err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() {
+			for i := range times {
+				res, err := s.Exec(ctx, fmt.Sprintf(`upsert K on key { key: "k%d", n: 1 } update set n += 1`, (w+i)%distinct), nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if res[0].Rows[0][1].(value.Value) == value.Bool(true) {
+					created.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	res, err := first.Exec(ctx, `find K k | show count(), sum(k.n)`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res[0].Rows), fmt.Sprintf("[[%d %d]]", distinct, workers*times); got != want || created.Load() != distinct {
+		t.Errorf("got %s with %d created, want %s", got, created.Load(), want)
+	}
+}

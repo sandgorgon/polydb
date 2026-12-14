@@ -174,7 +174,8 @@ return tx.Commit(ctx)
 ```
 
 When two transactions change the same data at once, one fails with a
-`conflict` error, and running it again is the right fix. `RetryTx` does
+`conflict` error, and running it again is the right fix. (A statement
+run outside a transaction is run again for you.) `RetryTx` does
 that for you:
 
 ```go

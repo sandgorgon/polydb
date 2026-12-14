@@ -109,17 +109,35 @@ func (x *executor) added(a *lang.AddField, f *lang.Frame) (engine.Add, error) {
 	return engine.Add{Def: def, Value: v}, err
 }
 
-func (x *executor) create(s *lang.Create) (*Result, error) {
+func (x *executor) create(s *lang.Create, row lang.Row) (*Result, error) {
 	k, _ := x.tx.Catalog().Kind(s.Kind)
 	if err := x.need(s, security.Write, k); err != nil {
 		return nil, err
 	}
+	vals, adds, err := x.inits(s, row)
+	if err != nil {
+		return nil, err
+	}
+	id, err := x.createWith(s, vals, adds)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{
+		Columns:  []Column{{"id", lang.Static{Type: value.TypeID}}},
+		Rows:     [][]any{{id}},
+		Affected: 1,
+	}, nil
+}
+
+// inits evaluates the fields a create gives.
+func (x *executor) inits(s *lang.Create, row lang.Row) (engine.Fields, []engine.Add, error) {
+	f := frame(row)
 	vals := engine.Fields{}
 	var adds []engine.Add
 	for _, in := range s.Inits {
-		v, err := x.evalLazy(in.Value, nil)
+		v, err := x.evalLazy(in.Value, f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if s.Kind == "" {
 			// Kindless fields are added with type any, keeping their docs.
@@ -129,16 +147,26 @@ func (x *executor) create(s *lang.Create) (*Result, error) {
 		vals[in.Key] = v
 	}
 	for _, a := range s.Adds {
-		add, err := x.added(a, nil)
+		add, err := x.added(a, f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		adds = append(adds, add)
 	}
+	return vals, adds, nil
+}
+
+func (x *executor) createWith(s *lang.Create, vals engine.Fields, adds []engine.Add) (value.ID, error) {
 	id, err := x.tx.Create(s.Kind, vals, adds...)
 	if err != nil {
-		return nil, fail(s, err)
+		return id, fail(s, err)
 	}
+	x.named(s, id)
+	return id, nil
+}
+
+// named binds the handle of a create, if it has one.
+func (x *executor) named(s *lang.Create, id value.ID) {
 	if s.Handle != "" {
 		h := Handle{ID: id, Node: model.NodeEntity}
 		if k, ok := x.tx.Catalog().Kind(s.Kind); ok {
@@ -146,10 +174,61 @@ func (x *executor) create(s *lang.Create) (*Result, error) {
 		}
 		x.bindHandle(s.Handle, h)
 	}
+}
+
+// upsert creates an entity, or changes the one that has its unique
+// values already. The transaction makes the two steps one: a session
+// that creates the same entity meanwhile conflicts.
+func (x *executor) upsert(s *lang.Upsert, row lang.Row) (*Result, error) {
+	k, _ := x.tx.Catalog().Kind(s.Kind)
+	if err := x.need(s, security.Write, k); err != nil {
+		return nil, err
+	}
+	vals, _, err := x.inits(s.Create, row)
+	if err != nil {
+		return nil, err
+	}
+	ix, _ := lang.UniqueKey(x.tx.Catalog(), k, s.On) // the checker found it
+	key := engine.Fields{}
+	for _, n := range s.On {
+		key[n] = vals[n]
+	}
+	id, found, err := x.tx.FindUnique(k, ix, key)
+	if err != nil {
+		return nil, fail(s, err)
+	}
+	affected := 1
+	switch {
+	case !found:
+		if id, err = x.createWith(s.Create, vals, nil); err != nil {
+			return nil, err
+		}
+	case s.Keep:
+		affected = 0
+	case len(s.Actions) > 0:
+		if err := x.actions(s, id, s.Actions, row); err != nil {
+			return nil, err
+		}
+	default:
+		for _, n := range s.On {
+			delete(vals, n)
+		}
+		changed, err := x.tx.SetChanged(id, vals)
+		x.graph.reset()
+		if err != nil {
+			return nil, fail(s, err)
+		}
+		if !changed {
+			affected = 0
+		}
+	}
+	if found {
+		x.named(s.Create, id)
+	}
 	return &Result{
-		Columns:  []Column{{"id", lang.Static{Type: value.TypeID}}},
-		Rows:     [][]any{{id}},
-		Affected: 1,
+		Columns:  []Column{{"id", lang.Static{Type: value.TypeID}}, {"created", lang.Static{Type: value.TypeBool}}},
+		Rows:     [][]any{{id, value.Bool(!found)}},
+		Affected: affected,
 	}, nil
 }
 
@@ -158,8 +237,13 @@ func (x *executor) update(s *lang.Update, row lang.Row) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return 1, x.actions(s, id, s.Actions, row)
+}
+
+// actions runs the clauses of an update on one entity.
+func (x *executor) actions(s lang.Node, id value.ID, actions []lang.UpdateAction, row lang.Row) error {
 	f := &lang.Frame{Row: row, Target: id, HasTarget: true}
-	for _, a := range s.Actions {
+	for _, a := range actions {
 		var err error
 		switch a := a.(type) {
 		case *lang.SetAction:
@@ -175,7 +259,7 @@ func (x *executor) update(s *lang.Update, row lang.Row) (int, error) {
 			for _, af := range a.Fields {
 				add, err := x.added(af, f)
 				if err != nil {
-					return 0, err
+					return err
 				}
 				adds = append(adds, add)
 			}
@@ -185,10 +269,10 @@ func (x *executor) update(s *lang.Update, row lang.Row) (int, error) {
 		}
 		x.graph.reset()
 		if err != nil {
-			return 0, err
+			return err
 		}
 	}
-	return 1, nil
+	return nil
 }
 
 // assign runs one assignment: it reads the current value, applies the

@@ -777,7 +777,7 @@ func (x *statement) auto(ctx context.Context) (*query.Result, error) {
 // have done had it started a little later.
 func changesData(st lang.Stmt) bool {
 	switch st.(type) {
-	case *lang.Create, *lang.Update, *lang.Delete, *lang.Relate, *lang.Unrelate, *lang.Push, *lang.Pop, *lang.Pipeline:
+	case *lang.Create, *lang.Upsert, *lang.Update, *lang.Delete, *lang.Relate, *lang.Unrelate, *lang.Push, *lang.Pop, *lang.Pipeline:
 		return true
 	}
 	return false

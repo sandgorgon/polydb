@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sandgorgon/polydb/internal/catalog"
 	"github.com/sandgorgon/polydb/internal/model"
@@ -268,7 +269,9 @@ func (c *checker) stmt(s Stmt, sc *scope) error {
 	case *DefineIndex:
 		return c.defineIndex(s)
 	case *Create:
-		return c.create(s)
+		return c.create(s, sc)
+	case *Upsert:
+		return c.upsert(s, sc)
 	case *Update:
 		return c.update(s, sc)
 	case *Delete:
@@ -719,7 +722,11 @@ func (c *checker) defineIndex(s *DefineIndex) error {
 
 // ===== Data statements =====
 
-func (c *checker) create(s *Create) error {
+func (c *checker) create(s *Create, outer *scope) error {
+	row := newScope()
+	if outer != nil {
+		row = outer
+	}
 	var k *model.Kind
 	if s.Kind != "" {
 		var err error
@@ -736,7 +743,7 @@ func (c *checker) create(s *Create) error {
 		}
 		given[in.Key] = true
 		if k == nil {
-			if _, err := c.expr(in.Value, newScope()); err != nil {
+			if _, err := c.expr(in.Value, row); err != nil {
 				return err
 			}
 			continue
@@ -752,7 +759,7 @@ func (c *checker) create(s *Create) error {
 		if in.Doc != nil {
 			return errAt(in.P, "constraint", "%s is declared by kind %s, which sets its doc", in.Key, k.Name)
 		}
-		if err := c.write(in.Value, fd.Type, newScope()); err != nil {
+		if err := c.write(in.Value, fd.Type, row); err != nil {
 			return err
 		}
 	}
@@ -764,7 +771,7 @@ func (c *checker) create(s *Create) error {
 			}
 		}
 	}
-	sc := newScope()
+	sc := row.clone()
 	sc.added = map[string]*value.Type{}
 	for _, in := range s.Inits {
 		sc.added[in.Key] = value.TypeAny
@@ -775,6 +782,83 @@ func (c *checker) create(s *Create) error {
 		}
 	}
 	return c.adds(s.Adds, k, sc)
+}
+
+// upsert checks the create it holds, that On names a unique field or all
+// fields of a unique index, and the changes to an existing entity.
+func (c *checker) upsert(s *Upsert, outer *scope) error {
+	if err := c.create(s.Create, outer); err != nil {
+		return err
+	}
+	k, err := c.kind(s.At.P, s.Kind)
+	if err != nil {
+		return err
+	}
+	for i, n := range s.On {
+		if _, ok := k.Field(n); !ok {
+			return errAt(s.At.P, "unknown_field", "kind %s has no field %s%s", k.Name, n, didYouMean(n, fieldNames(k.Fields)))
+		}
+		if slices.Contains(s.On[:i], n) {
+			return errAt(s.At.P, "constraint", "%s is given twice after on", n)
+		}
+		if !slices.ContainsFunc(s.Inits, func(in *Init) bool { return in.Key == n }) {
+			return errAt(s.At.P, "constraint", "upsert finds the entity by %s, so it needs a value for it", n)
+		}
+	}
+	cat, err := c.cat()
+	if err != nil {
+		return err
+	}
+	if _, ok := UniqueKey(cat, k, s.On); !ok {
+		msg := fmt.Sprintf("%s isn't unique in %s", s.On[0], k.Name)
+		if len(s.On) > 1 {
+			msg = fmt.Sprintf("no unique index on %s holds exactly %s", k.Name, strings.Join(s.On, ", "))
+		}
+		return errAt(s.At.P, "constraint", "%s, so it can't tell which entity to change; %s", msg, uniqueHint(cat, k))
+	}
+	return c.actions(s.At.P, Static{Form: FormEntity, Kind: k}, s.Actions, outer)
+}
+
+// UniqueKey returns what makes the fields on unique together in kind k:
+// nil for a unique field, or a unique index on exactly those fields. ok is
+// false if nothing does.
+func UniqueKey(cat *catalog.Catalog, k *model.Kind, on []string) (ix *model.Index, ok bool) {
+	if len(on) == 1 {
+		if fd, _ := k.Field(on[0]); fd != nil && fd.Unique {
+			return nil, true
+		}
+	}
+	for _, ix := range cat.IndexesOn(k.ID) {
+		if ix.Unique && len(ix.Keys) == len(on) && !slices.ContainsFunc(ix.Keys, func(key model.IndexKey) bool {
+			return len(key.Path) > 0 || !slices.Contains(on, key.Field)
+		}) {
+			return ix, true
+		}
+	}
+	return nil, false
+}
+
+// uniqueHint says what could follow on.
+func uniqueHint(cat *catalog.Catalog, k *model.Kind) string {
+	var out []string
+	for _, fd := range k.Fields {
+		if fd.Unique {
+			out = append(out, fd.Name)
+		}
+	}
+	for _, ix := range cat.IndexesOn(k.ID) {
+		if ix.Unique {
+			var names []string
+			for _, key := range ix.Keys {
+				names = append(names, key.Field)
+			}
+			out = append(out, strings.Join(names, ", "))
+		}
+	}
+	if len(out) == 0 {
+		return k.Name + " has no unique field or index"
+	}
+	return "use on " + strings.Join(out, " or on ")
 }
 
 // adds checks "add" clauses. sc.added holds the fields the entity already
@@ -922,13 +1006,18 @@ func (c *checker) update(s *Update, outer *scope) error {
 	if err != nil {
 		return err
 	}
+	return c.actions(s.P, t, s.Actions, outer)
+}
+
+// actions checks the clauses of an update on an entity of type t.
+func (c *checker) actions(at Pos, t Static, actions []UpdateAction, outer *scope) error {
 	sc := newScope()
 	if outer != nil {
 		sc = outer.clone()
 	}
 	sc.target = &t
 	sc.added = map[string]*value.Type{}
-	for _, a := range s.Actions {
+	for _, a := range actions {
 		switch a := a.(type) {
 		case *SetAction:
 			for _, as := range a.Assigns {
@@ -938,13 +1027,13 @@ func (c *checker) update(s *Update, outer *scope) error {
 			}
 		case *UnsetAction:
 			for _, n := range a.Names {
-				ft, err := fieldOf(s.P, t.Kind, n, sc.added)
+				ft, err := fieldOf(at, t.Kind, n, sc.added)
 				if err != nil {
 					return err
 				}
 				if t.Kind != nil {
 					if _, declared := t.Kind.Field(n); declared && !ft.Nullable() {
-						return errAt(s.P, "constraint", "%s is a required field of %s; it can't be unset", n, t.Kind.Name)
+						return errAt(at, "constraint", "%s is a required field of %s; it can't be unset", n, t.Kind.Name)
 					}
 				}
 			}
@@ -956,7 +1045,7 @@ func (c *checker) update(s *Update, outer *scope) error {
 			for _, n := range a.Names {
 				if t.Kind != nil {
 					if _, declared := t.Kind.Field(n); declared {
-						return errAt(s.P, "constraint", "%s is declared by kind %s and can't be dropped from one entity; use unset, or alter kind %s drop %s", n, t.Kind.Name, t.Kind.Name, n)
+						return errAt(at, "constraint", "%s is declared by kind %s and can't be dropped from one entity; use unset, or alter kind %s drop %s", n, t.Kind.Name, t.Kind.Name, n)
 					}
 				}
 				delete(sc.added, n)

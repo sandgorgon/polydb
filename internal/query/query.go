@@ -358,7 +358,9 @@ func (x *executor) stmt(s lang.Stmt) (*Result, error) {
 		*lang.DefineFormat, *lang.DefineIndex, *lang.Drop, *lang.Rebuild:
 		return x.definition(s)
 	case *lang.Create:
-		return x.create(s)
+		return x.create(s, nil)
+	case *lang.Upsert:
+		return x.upsert(s, nil)
 	case *lang.Update:
 		n, err := x.update(s, nil)
 		return &Result{Affected: n}, err

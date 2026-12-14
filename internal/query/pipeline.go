@@ -672,6 +672,14 @@ func (x *executor) dataStep(st *lang.DataStep, rows []prow) ([]prow, int, bool, 
 		var n int
 		var err error
 		switch s := st.Stmt.(type) {
+		case *lang.Create:
+			_, err = x.create(s, r.vars)
+			n = 1
+		case *lang.Upsert:
+			var res *Result
+			if res, err = x.upsert(s, r.vars); err == nil {
+				n = res.Affected
+			}
 		case *lang.Update:
 			n, err = x.update(s, r.vars)
 		case *lang.Delete:

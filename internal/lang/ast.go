@@ -32,6 +32,7 @@ func (*AlterUser) stmt()      {}
 func (*AlterDatabase) stmt()  {}
 func (*Drop) stmt()           {}
 func (*Create) stmt()         {}
+func (*Upsert) stmt()         {}
 func (*Update) stmt()         {}
 func (*Delete) stmt()         {}
 func (*PurgeHistory) stmt()   {}
@@ -226,6 +227,18 @@ type Create struct {
 	Handle string // "" for none
 	Inits  []*Init
 	Adds   []*AddField
+}
+
+// Upsert creates an entity, or changes the one that has the same values
+// in a unique field or the fields of a unique index. An existing entity
+// is left alone (Keep), changed by Actions, or, without either, given the
+// values of Create's fields.
+type Upsert struct {
+	At
+	*Create
+	On      []string
+	Keep    bool
+	Actions []UpdateAction
 }
 
 // Update applies actions in order to one target.
@@ -575,7 +588,7 @@ type UnionStep struct {
 // DataStep ends a pipeline with a data change applied to every row.
 type DataStep struct {
 	At
-	Stmt Stmt // *Update, *Delete, *PurgeHistory, *Relate, *Unrelate, *Push or *Pop
+	Stmt Stmt // *Create, *Upsert, *Update, *Delete, *PurgeHistory, *Relate, *Unrelate, *Push or *Pop
 }
 
 // ===== Graph patterns =====

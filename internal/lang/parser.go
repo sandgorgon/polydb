@@ -208,7 +208,7 @@ func (p *parser) optDoc(bare bool) (*string, error) {
 
 // statementWords are the words a statement can start with, for "did you
 // mean" suggestions.
-var statementWords = []string{"create", "drop", "use", "set", "define", "alter", "update", "delete", "relate",
+var statementWords = []string{"create", "upsert", "drop", "use", "set", "define", "alter", "update", "delete", "relate",
 	"unrelate", "push", "pop", "find", "begin", "commit", "rollback", "grant", "revoke", "describe", "show",
 	"explain", "history", "analyze", "backup", "restore", "export", "import", "rebuild", "purge", "compact"}
 
@@ -381,6 +381,9 @@ func (p *parser) statement() (Stmt, error) {
 		}
 		n, err := p.name("a kind name")
 		return &Analyze{At: at, Kind: n}, err
+	}
+	if t.IsWord("upsert") {
+		return p.upsert()
 	}
 	if t.Kind != Keyword {
 		if t.Kind == Ident && !t.Quoted {
@@ -1193,15 +1196,62 @@ func (p *parser) nodeRef() (NodeRef, error) {
 
 func (p *parser) create(at At) (Stmt, error) {
 	c := &Create{At: at}
-	var err error
 	if p.tok().Kind == Ident {
 		c.Kind = p.advance().Text
 	}
 	if p.tok().Kind == Handle {
 		c.Handle = p.advance().Text
 	}
-	if err := p.expect("{"); err != nil {
+	if err := p.inits(c); err != nil {
 		return nil, err
+	}
+	for p.tok().IsWord("add") {
+		adds, err := p.addClause()
+		if err != nil {
+			return nil, err
+		}
+		c.Adds = append(c.Adds, adds...)
+	}
+	return c, nil
+}
+
+// upsert parses upsert Kind [@h] on name, … { … } [keep | update action …].
+func (p *parser) upsert() (Stmt, error) {
+	u := &Upsert{At: p.at()}
+	p.advance()
+	u.Create = &Create{At: u.At}
+	var err error
+	if u.Kind, err = p.name("a kind name"); err != nil {
+		return nil, err
+	}
+	if p.tok().Kind == Handle {
+		u.Handle = p.advance().Text
+	}
+	if err := p.expect("on"); err != nil {
+		return nil, err
+	}
+	if u.On, err = p.nameList("a unique field"); err != nil {
+		return nil, err
+	}
+	if err := p.inits(u.Create); err != nil {
+		return nil, err
+	}
+	switch {
+	case p.accept("keep"):
+		u.Keep = true
+	case p.accept("update"):
+		if u.Actions, err = p.updateActions(); err != nil {
+			return nil, err
+		}
+	}
+	return u, nil
+}
+
+// inits parses the fields of a create: { name: value, … }.
+func (p *parser) inits(c *Create) error {
+	var err error
+	if err := p.expect("{"); err != nil {
+		return err
 	}
 	for !p.accept("}") {
 		in := &Init{At: p.at()}
@@ -1218,37 +1268,30 @@ func (p *parser) create(at At) (Stmt, error) {
 			}
 			fallthrough
 		default:
-			return nil, p.errExpected("a field name")
+			return p.errExpected("a field name")
 		}
 		if err := p.expect(":"); err != nil {
-			return nil, err
+			return err
 		}
 		if in.Value, err = p.expr(); err != nil {
-			return nil, err
+			return err
 		}
 		if p.acceptWord("doc") {
 			s, err := p.textLit("a doc string")
 			if err != nil {
-				return nil, err
+				return err
 			}
 			in.Doc = &s
 		}
 		c.Inits = append(c.Inits, in)
 		if !p.accept(",") {
 			if err := p.expect("}"); err != nil {
-				return nil, err
+				return err
 			}
 			break
 		}
 	}
-	for p.tok().IsWord("add") {
-		adds, err := p.addClause()
-		if err != nil {
-			return nil, err
-		}
-		c.Adds = append(c.Adds, adds...)
-	}
-	return c, nil
+	return nil
 }
 
 func (p *parser) addClause() ([]*AddField, error) {
@@ -1331,6 +1374,13 @@ func (p *parser) update() (Stmt, error) {
 	if u.Target, err = p.target(); err != nil {
 		return nil, err
 	}
+	u.Actions, err = p.updateActions()
+	return u, err
+}
+
+// updateActions parses one or more set, unset, add and drop clauses.
+func (p *parser) updateActions() ([]UpdateAction, error) {
+	var out []UpdateAction
 	for {
 		switch {
 		case p.accept("set"):
@@ -1345,30 +1395,30 @@ func (p *parser) update() (Stmt, error) {
 					break
 				}
 			}
-			u.Actions = append(u.Actions, sa)
+			out = append(out, sa)
 		case p.accept("unset"):
 			names, err := p.nameList("a field name")
 			if err != nil {
 				return nil, err
 			}
-			u.Actions = append(u.Actions, &UnsetAction{names})
+			out = append(out, &UnsetAction{names})
 		case p.tok().IsWord("add"):
 			fs, err := p.addClause()
 			if err != nil {
 				return nil, err
 			}
-			u.Actions = append(u.Actions, &AddAction{fs})
+			out = append(out, &AddAction{fs})
 		case p.accept("drop"):
 			names, err := p.nameList("a field name")
 			if err != nil {
 				return nil, err
 			}
-			u.Actions = append(u.Actions, &DropAction{names})
+			out = append(out, &DropAction{names})
 		default:
-			if len(u.Actions) == 0 {
+			if len(out) == 0 {
 				return nil, p.errExpected("set, unset, add or drop")
 			}
-			return u, nil
+			return out, nil
 		}
 	}
 }
@@ -1716,12 +1766,12 @@ func (p *parser) step() (Step, error) {
 			return nil, err
 		}
 		return &UnionStep{at, sub}, p.expect(")")
-	case t.Is("update"), t.Is("delete"), t.Is("relate"), t.Is("unrelate"), t.Is("push"), t.Is("pop"), t.IsWord("purge"):
+	case t.Is("create"), t.IsWord("upsert"), t.Is("update"), t.Is("delete"), t.Is("relate"), t.Is("unrelate"), t.Is("push"), t.Is("pop"), t.IsWord("purge"):
 		s, err := p.statement()
 		return &DataStep{at, s}, err
 	}
 	words := []string{"where", "follow", "match", "let", "group", "having", "sort", "distinct", "skip", "limit",
-		"show", "bind", "union", "update", "delete", "purge", "relate", "unrelate", "push", "pop"}
+		"show", "bind", "union", "create", "upsert", "update", "delete", "purge", "relate", "unrelate", "push", "pop"}
 	if t.Kind == Ident || t.Kind == Keyword {
 		if s := model.Suggest(strings.ToLower(t.Text), words); s != "" {
 			return nil, syntaxErr(t.Pos, "unknown pipeline step %s (did you mean %s?)", t.Text, s)

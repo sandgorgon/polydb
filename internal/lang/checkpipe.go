@@ -265,6 +265,16 @@ func (c *checker) dataStep(st *DataStep, sc *scope) (string, error) {
 		return "", errAt(st.P, "syntax", "data steps work on rows, not groups")
 	}
 	switch s := st.Stmt.(type) {
+	case *Create:
+		if s.Handle != "" {
+			return "", errAt(s.P, "syntax", "create in a pipeline runs for every row, so it can't name the entity @%s", s.Handle)
+		}
+		return "create", c.create(s, sc)
+	case *Upsert:
+		if s.Handle != "" {
+			return "", errAt(s.At.P, "syntax", "upsert in a pipeline runs for every row, so it can't name the entity @%s", s.Handle)
+		}
+		return "upsert", c.upsert(s, sc)
 	case *Update:
 		return "update", c.update(s, sc)
 	case *Delete:

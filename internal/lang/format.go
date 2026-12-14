@@ -320,43 +320,30 @@ func (f *formatter) stmt(s Stmt) {
 		if s.Handle != "" {
 			f.w(" @", quoteName(s.Handle))
 		}
-		f.w(" {")
-		for i, in := range s.Inits {
-			if i > 0 {
-				f.w(",")
-			}
-			f.w(" ")
-			if value.IsIdentifier(in.Key) && !Keywords[in.Key] {
-				f.w(in.Key)
-			} else {
-				f.w(value.QuoteText(in.Key))
-			}
-			f.w(": ")
-			f.expr(in.Value, precOr)
-			f.doc(in.Doc)
-		}
-		f.w(" }")
+		f.inits(s.Inits)
 		if len(s.Adds) > 0 {
 			f.addFields(s.Adds)
+		}
+	case *Upsert:
+		f.w("upsert ")
+		f.name(s.Kind)
+		if s.Handle != "" {
+			f.w(" @", quoteName(s.Handle))
+		}
+		f.w(" on ")
+		f.names(s.On)
+		f.inits(s.Inits)
+		if s.Keep {
+			f.w(" keep")
+		}
+		if len(s.Actions) > 0 {
+			f.w(" update")
+			f.actions(s.Actions)
 		}
 	case *Update:
 		f.w("update ")
 		f.target(s.Target)
-		for _, a := range s.Actions {
-			switch a := a.(type) {
-			case *SetAction:
-				f.w(" set ")
-				f.assigns(a.Assigns)
-			case *UnsetAction:
-				f.w(" unset ")
-				f.names(a.Names)
-			case *AddAction:
-				f.addFields(a.Fields)
-			case *DropAction:
-				f.w(" drop ")
-				f.names(a.Names)
-			}
-		}
+		f.actions(s.Actions)
 	case *Delete:
 		f.w("delete ")
 		f.target(s.Target)
@@ -978,4 +965,43 @@ func (f *formatter) args(es []Expr) {
 	f.w("(")
 	f.list(es)
 	f.w(")")
+}
+
+// inits writes the fields of a create.
+func (f *formatter) inits(inits []*Init) {
+	f.w(" {")
+	for i, in := range inits {
+		if i > 0 {
+			f.w(",")
+		}
+		f.w(" ")
+		if value.IsIdentifier(in.Key) && !Keywords[in.Key] {
+			f.w(in.Key)
+		} else {
+			f.w(value.QuoteText(in.Key))
+		}
+		f.w(": ")
+		f.expr(in.Value, precOr)
+		f.doc(in.Doc)
+	}
+	f.w(" }")
+}
+
+// actions writes the clauses of an update.
+func (f *formatter) actions(actions []UpdateAction) {
+	for _, a := range actions {
+		switch a := a.(type) {
+		case *SetAction:
+			f.w(" set ")
+			f.assigns(a.Assigns)
+		case *UnsetAction:
+			f.w(" unset ")
+			f.names(a.Names)
+		case *AddAction:
+			f.addFields(a.Fields)
+		case *DropAction:
+			f.w(" drop ")
+			f.names(a.Names)
+		}
+	}
 }

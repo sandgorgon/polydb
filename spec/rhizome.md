@@ -53,7 +53,7 @@ unique unrelate unset update use user where with write
 
 Reserved now for future features (inference rules, kind reuse and others), so they can't be used as bare names: `rule infer derive when then trigger view extends trait`.
 
-**Contextual keywords** are special only in particular positions and can be used as names elsewhere. Examples: `add extensible closed cascade dangle max out path only analyze`, type names like `text` and `list`, and the `show` targets like `kinds` and `stats`. For example, `max` is an aggregate function in expressions but a limit in `max out 1`. The grammar (§15) marks every keyword: quoted words not in the list above are contextual.
+**Contextual keywords** are special only in particular positions and can be used as names elsewhere. Examples: `add extensible closed cascade dangle max out path only analyze upsert`, type names like `text` and `list`, and the `show` targets like `kinds` and `stats`. For example, `max` is an aggregate function in expressions but a limit in `max out 1`. The grammar (§15) marks every keyword: quoted words not in the list above are contextual.
 
 ### 1.6 Literals
 
@@ -372,6 +372,22 @@ create Person @carol { name: "Carol", email: "c@x.io" }
 - `doc "..."` after a value sets the field's documentation. Declared fields take their doc from the kind.
 - `create` returns the new entity's ID.
 
+**Upsert** creates an entity, or changes the one that is already there:
+
+```
+upsert Person @p on npi { npi: $npi, name: $name, age: 41 };
+upsert Person on npi { npi: $npi, name: $name } update set name_variants ++= {$name};
+upsert Source on url { url: $url, fetched: now() } keep;
+```
+- `on` names what tells entities apart: a `unique` field, or all the fields of a `unique index`, in any order. Each needs a value that isn't null.
+- If no entity has those values, `upsert` does what `create` does, so every required field needs a value. `add` clauses aren't allowed.
+- If one has them, then:
+  - without anything more, the fields given in `{ … }` are set, and others keep their value. Fields that already have the value aren't written: an upsert that changes nothing leaves the entity's modified time and history alone.
+  - `update …` runs its clauses (§6.2) on the entity instead. The fields in `{ … }` are then only for creating.
+  - `keep` leaves the entity as it is.
+- It returns the entity's `id`, and `created`: whether it is new. The handle names it either way.
+- Two sessions that upsert the same new entity at once create it once (§9).
+
 ### 6.2 Update
 
 ```
@@ -457,7 +473,10 @@ find Person p | follow p ~knows r~> Person f | where r.since < 1990 | unrelate r
 find Worker w | where w.idle | pop w.jobs as job | show w.name, job;
 find Task t, Person p | where t.email = p.email | relate t ~assigned{by: "import"}~> p;
 find Person p | where p.boss is not null | let b = p.boss | relate p ~reports_to~> b;
+find Person p | where p.public | upsert Expert on key { key: p.npi, name: p.name };
 ```
+
+- `create` and `upsert` make one entity per row. They can't name it (`@handle`).
 
 - `relate` creates one relation per row, and another one if it is run again. It can't name the relation (`as @handle`), since there may be many.
 - In a pipeline, a variable holding a reference or an ID (`let b = p.boss`) names the entity it refers to. Written directly, `p.boss` means the field itself (§6.4), not the entity.
@@ -920,7 +939,7 @@ db_assign      = "doc" "=" expr
 drop_stmt      = "drop" ( "kind" | "relation" | "format" | "index" | "user" | "role" ) ident ;
 
 (* ----- Data ----- *)
-data_stmt      = create_stmt | update_stmt | delete_stmt | relate_stmt
+data_stmt      = create_stmt | upsert_stmt | update_stmt | delete_stmt | relate_stmt
                | unrelate_stmt | push_stmt | pop_stmt | purge_stmt ;
 
 create_stmt    = "create" [ ident ] [ handle ]
@@ -933,6 +952,10 @@ add_option     = "doc" text_lit
                | "check" expr
                | "on" "delete" ( "dangle" | "restrict" )
                | history_opt ;
+
+upsert_stmt    = "upsert" ident [ handle ] "on" ident { "," ident }
+                 "{" [ init { "," init } ] "}"
+                 [ "keep" | "update" update_action { update_action } ] ;
 
 update_stmt    = "update" target update_action { update_action } ;
 target         = handle | id_lit | param | ident ;     (* ident: a pipeline variable *)
@@ -972,7 +995,8 @@ step           = "where" expr
                | "show" show_item { "," show_item }
                | "bind" ident "as" handle
                | "union" "(" pipeline ")"
-               | update_stmt | delete_stmt | purge_stmt | relate_stmt | unrelate_stmt | push_stmt | pop_stmt ;
+               | create_stmt | upsert_stmt | update_stmt | delete_stmt | purge_stmt
+               | relate_stmt | unrelate_stmt | push_stmt | pop_stmt ;
 sort_key       = expr [ "asc" | "desc" ] ;
 show_item      = expr [ "as" ident ] ;
 
@@ -1067,7 +1091,7 @@ These are checked after parsing:
 - **`relate`** edges must name exactly one relation type and can't have a variable or depth (`~knows{since: 2019}~>` is fine, `~knows*2~>` isn't).
 - **Patterns in `follow`** must start at an already-bound variable or handle. Patterns in `match` must share at least one bound variable with the rows so far (otherwise `explain` warns of a cross product).
 - **Steps after `group by`** may only use the group names and aggregates.
-- **A data step** (`update`, `delete`, `relate`, `unrelate`, `push`, `pop`) ends the pipeline, except `pop … as`, which may be followed by `show`.
+- **A data step** (`create`, `upsert`, `update`, `delete`, `relate`, `unrelate`, `push`, `pop`) ends the pipeline, except `pop … as`, which may be followed by `show`.
 - **`target` as a bare `ident`** is only valid inside a pipeline, where it names a variable.
 - **`grant` and `revoke`:** if a list is followed by `on`, it's a list of permissions; otherwise it's a role.
 - **`->@name`:** after `->`, `@name` is an XML attribute step, not a session handle. Steps must be valid for the document's format (§8.6); for derived formats this is checked before the query runs.

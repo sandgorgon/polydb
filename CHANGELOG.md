@@ -19,6 +19,11 @@ directory. Text indexes are as in 1.1.
 
 ### Added
 
+- **`upsert`** creates an entity, or changes the one with the same value
+  in a unique field or index: `upsert Person on npi { npi: $npi, name:
+  $name }`. Add `update set …` to say what changes, or `keep` to leave an
+  existing one alone. An upsert that changes nothing writes nothing.
+- **`create` and `upsert` as a pipeline's last step**, once per row.
 - **Shortest paths and reachability.** `follow shortest p ~knows*~> f`
   reaches each node once, nearest first, by a shortest path, instead of
   giving a row for every path; `follow shortest path r = …` binds the

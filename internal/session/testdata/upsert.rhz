@@ -1,0 +1,85 @@
+// upsert, and create in pipelines (spec/rhizome.md §6.1, §6.6).
+
+define kind Person {
+  npi     : text? unique
+  name    : text
+  age     : int?
+  score   : decimal(6,2)?
+  names   : set<text> default {}
+  version : int default 1
+};
+define kind Place { city: text, street: text, note: text? };
+define unique index place_at on Place(city, street);
+
+upsert Person @a on npi { npi: "1", name: "Ann", age: 30, score: 1 };
+// affected: 1
+find @a as p | show p.name, p.age, p.version;
+// => "Ann" | 30 | 1
+
+// The same again changes nothing.
+upsert Person on npi { npi: "1", name: "Ann", score: 1.00d };
+// affected: 0
+// Fields not given keep their value.
+upsert Person @b on npi { npi: "1", name: "Anna" };
+// affected: 1
+find Person p | show p.name, p.age, p = @a, p = @b;
+// => "Anna" | 30 | true | true
+
+// keep leaves an existing entity alone; update changes it its own way.
+upsert Person on npi { npi: "1", name: "Other" } keep;
+// affected: 0
+upsert Person on npi { npi: "1", name: "Ann B." } update set names ++= {"Ann B."}, version += 1 unset age;
+// affected: 1
+upsert Person on npi { npi: "2", name: "Ben" } update set version = 99;
+// affected: 1
+find Person p | sort p.npi | show p.npi, p.name, p.age, p.names, p.version;
+// => "1" | "Anna" | null | {"Ann B."} | 2
+// => "2" | "Ben" | null | {} | 1
+
+// By a unique index, in any order.
+upsert Place on street, city { city: "Rome", street: "Via 1" };
+// affected: 1
+upsert Place on city, street { city: "Rome", street: "Via 1", note: "x" };
+// affected: 1
+find Place l | show l.city, l.street, l.note;
+// => "Rome" | "Via 1" | "x"
+
+upsert Person on name { name: "Ann" };
+// error constraint: name isn't unique in Person, so it can't tell which entity to change; use on npi
+upsert Place on city { city: "Rome", street: "Via 1" };
+// error constraint: city isn't unique in Place, so it can't tell which entity to change; use on city, street
+upsert Person on npi { name: "Ann" };
+// error constraint: upsert finds the entity by npi, so it needs a value for it
+upsert Person on npi { npi: null, name: "Ann" };
+// error constraint: npi is null, and only a value can find an entity
+upsert Person on nip { npi: "1", name: "Ann" };
+// error unknown_field: 
+upsert Person on npi { npi: "1" };
+// error constraint: Person needs a value for required field name
+upsert Person on npi { npi: "1", name: "Ann" } update set nme = "x";
+// error unknown_field: 
+upsert { npi: "1" };
+// error syntax: 
+// upsert and keep are still names.
+define kind upsert { note: text? };
+create upsert { note: "ok" };
+find upsert upsert | show upsert.note;
+// => "ok"
+
+// As a pipeline's last step, once per row.
+define kind Expert { key: text unique, name: text, n: int default 0 };
+find Person p | upsert Expert on key { key: p.npi, name: p.name } update set n += 1;
+// affected: 2
+find Person p | upsert Expert on key { key: p.npi, name: p.name } update set n += 1;
+// affected: 2
+find Expert e | sort e.key | show e.key, e.name, e.n;
+// => "1" | "Anna" | 1
+// => "2" | "Ben" | 1
+find Expert e | where e.key = "1" | create Place { city: e.name, street: "from " ++ e.key };
+// affected: 1
+find Place l | where l.city = "Anna" | show l.street;
+// => "from 1"
+find Expert e | create Place @p { city: e.name, street: "x" };
+// error syntax: 
+find Expert e | create Place { city: e.key, street: "x" } | show e.key;
+// error syntax: 

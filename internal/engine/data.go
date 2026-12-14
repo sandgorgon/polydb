@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"maps"
 	"slices"
 	"sync"
@@ -309,6 +310,98 @@ func (tx *Tx) Set(id value.ID, vals Fields) error {
 		}
 	}
 	return tx.fail2(tx.save(st))
+}
+
+// SetChanged is Set for the values that differ from the stored ones. It
+// reports whether any did: if none, the entity isn't touched, so its
+// modified time stays and its history gets no new version.
+func (tx *Tx) SetChanged(id value.ID, vals Fields) (bool, error) {
+	st, err := tx.loadForUpdate(id)
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for _, name := range slices.Sorted(mapKeys(vals)) {
+		old := st.fields[name]
+		if err := tx.setField(st, name, vals[name]); err != nil {
+			return false, err
+		}
+		if nf := st.fields[name]; old != nil && old != nf && sameStored(old.Value, nf.Value) {
+			st.fields[name] = old
+		} else {
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	return true, tx.fail2(tx.save(st))
+}
+
+// sameStored reports whether two field values are stored alike. Values
+// large enough to be kept apart (blobs, collections by item) count as
+// different without being read.
+func sameStored(a, b value.Value) bool {
+	if a == nil || b == nil || a.Code() != b.Code() {
+		return false
+	}
+	for _, v := range []value.Value{a, b} {
+		switch v.(type) {
+		case keys.Items, value.Lazy, value.BlobRef:
+			return false
+		}
+	}
+	return bytes.Equal(value.Encode(a), value.Encode(b))
+}
+
+// FindUnique returns the entity of kind k whose unique field or, with ix,
+// unique index holds vals. Every field in it must have a value.
+func (tx *Tx) FindUnique(k *model.Kind, ix *model.Index, vals Fields) (value.ID, bool, error) {
+	fields := map[string]*model.Field{}
+	for name, v := range vals {
+		fd, ok := k.Field(name)
+		if !ok {
+			return value.ID{}, false, &Error{Code: CodeUnknownField, Msg: model.UnknownField(name, []string{}).Error()}
+		}
+		c, err := tx.conform(fd, v)
+		if err != nil {
+			return value.ID{}, false, err
+		}
+		if c, err = value.Load(c); err != nil {
+			return value.ID{}, false, wrap(CodeInternal, err)
+		}
+		if value.IsNull(c) {
+			return value.ID{}, false, errorf(CodeConstraint, "%s is null, and only a value can find an entity", name)
+		}
+		fields[name] = &model.Field{Name: name, Declared: true, Value: c}
+	}
+	var key []byte
+	ok := false
+	var err error
+	if ix != nil {
+		key, ok, err = uniqueIndexKey(ix, fields)
+	} else {
+		for name, f := range fields {
+			var vk []byte
+			if vk, ok, err = valueKey(nil, f.Value); ok {
+				key = keys.Unique(k.ID, name, vk)
+			}
+		}
+	}
+	if err != nil {
+		return value.ID{}, false, err
+	}
+	if !ok {
+		return value.ID{}, false, errorf(CodeType, "the value can't be looked up")
+	}
+	b, ok, err := tx.get(key)
+	if err != nil || !ok {
+		return value.ID{}, false, err
+	}
+	if len(b) != 16 {
+		return value.ID{}, false, errorf(CodeInternal, "%s: bad entry", uniqueOf(k, string(key)))
+	}
+	return value.ID(b), true, nil
 }
 
 // fail2 marks the transaction failed if a save fails partway.

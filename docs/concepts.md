@@ -238,6 +238,7 @@ haven't been granted. See [Running PolyDB](operations.md#users-and-permissions).
 | `GROUP BY … HAVING` | `group by … as x`, `having` | |
 | `ORDER BY`, `LIMIT`, `OFFSET` | `sort`, `limit`, `skip` | |
 | `INSERT` / `UPDATE` / `DELETE` | `create` / `update` / `delete` | `update` and `delete` can also end a query |
+| `INSERT … ON CONFLICT DO UPDATE` | `upsert … on key { … }` | on a unique field or index |
 | `CREATE TABLE` / `ALTER TABLE` | `define kind` / `alter kind` | large alters run in the background |
 | `NULL` | `null` | but `null = null` is true, and a missing field is different from a null one |
 | JSON column | `doc<json>` | with paths, typed by a format you can define |

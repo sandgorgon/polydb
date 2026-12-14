@@ -120,6 +120,23 @@ Entities don't need a kind at all:
 create @note { title: "Offsite", place: "Lisbon" };
 ```
 
+### Create or update
+
+When data arrives again and again from elsewhere, `upsert` saves asking
+whether it is new. It needs a `unique` field to tell by:
+
+```rhizome
+define kind Doctor { npi: text unique, name: text, seen: int default 1 };
+upsert Doctor on npi { npi: "1003", name: "Ana Ruiz" };
+upsert Doctor on npi { npi: "1003", name: "Ana Ruiz-Diaz" };
+upsert Doctor on npi { npi: "1003", name: "A. Ruiz" } update set seen += 1;
+```
+
+The first creates the doctor, the second changes the name, and the third
+only counts. With `keep` at the end instead, an existing entity is left
+alone. The result says whether the entity is new. `upsert` can also end
+a query, to copy what it finds into another kind.
+
 ## Changing and deleting data
 
 ```rhizome
