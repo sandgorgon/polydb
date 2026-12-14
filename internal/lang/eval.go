@@ -52,6 +52,9 @@ type Frame struct {
 	Fields map[string]value.Value
 	// Group holds the rows of the current group, for aggregates.
 	Group []Row
+	// Aggs holds the current group's aggregates, worked out as its rows
+	// were read, instead of the rows.
+	Aggs map[*Call]*Agg
 }
 
 // Evaluator evaluates checked expressions. One evaluator serves one

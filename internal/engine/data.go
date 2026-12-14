@@ -571,7 +571,7 @@ func (tx *Tx) Get(id value.ID) (*Entity, error) {
 // a follow checking the kind it arrives at. isEntity is false when id
 // isn't an entity.
 func (tx *Tx) EntityKind(id value.ID) (kind *model.Kind, isEntity bool, err error) {
-	b, ok, err := tx.get(keys.Entity(id))
+	b, ok, err := tx.getNear("", keys.Entity(id))
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -597,7 +597,7 @@ func (tx *Tx) EntityKind(id value.ID) (kind *model.Kind, isEntity bool, err erro
 // the entity's kind (nil for kindless) and the field's value, nil when
 // the field is absent. isEntity is false when id isn't an entity.
 func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.Value, isEntity bool, err error) {
-	b, ok, err := tx.get(keys.Entity(id))
+	b, ok, err := tx.getNear("", keys.Entity(id))
 	if err != nil || !ok {
 		return nil, nil, false, err
 	}
@@ -619,7 +619,7 @@ func (tx *Tx) EntityField(id value.ID, name string) (kind *model.Kind, v value.V
 // FieldValue reads one field of an entity whose kind the caller already
 // has (from EntityKind or EntityField): its value, nil when absent.
 func (tx *Tx) FieldValue(id value.ID, kind *model.Kind, name string) (value.Value, error) {
-	fb, ok, err := tx.get(keys.Field(id, name))
+	fb, ok, err := tx.getNear(name, keys.Field(id, name))
 	if err != nil || !ok {
 		return nil, err
 	}

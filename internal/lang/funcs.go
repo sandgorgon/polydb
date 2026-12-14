@@ -502,6 +502,8 @@ func (c *checker) call(call *Call, sc *scope) (Static, error) {
 			return Static{}, errAt(call.P, "syntax", "aggregates can't be nested")
 		case !sc.grouped:
 			return Static{}, errAt(call.P, "syntax", "%s() is an aggregate: use it after group by, or in show or let to aggregate all rows", call.Name)
+		case sc.pre == nil:
+			return Static{}, errAt(call.P, "syntax", "a let before this already reduced the rows to one, so %s() has none to aggregate; work out every aggregate in one show", call.Name)
 		}
 	}
 	if f == nil {

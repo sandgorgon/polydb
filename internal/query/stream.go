@@ -45,10 +45,7 @@ func (x *executor) streamUntil(pl *lang.Pipeline, first int) (int, bool) {
 // counting the source as step first-1.
 func (x *executor) stream(pl *lang.Pipeline, run func(func(prow) error) error, names []string,
 	first, last int) ([]prow, []string, []int, error) {
-	steps := pl.Steps[first : last+1]
-	passed := make([]int, len(steps)+1) // [0] is the source
-	skip := make([]int, len(steps))
-	for i, st := range steps {
+	for _, st := range pl.Steps[first:last] {
 		switch st := st.(type) {
 		case *lang.Follow:
 			names = appendNew(names, patternNames(st)...)
@@ -62,35 +59,58 @@ func (x *executor) stream(pl *lang.Pipeline, run func(func(prow) error) error, n
 					names[j] = lang.FormatExpr(it.Expr)
 				}
 			}
-		case *lang.Skip, *lang.Limit:
-			var n lang.Expr
-			if s, ok := st.(*lang.Skip); ok {
-				n = s.N
-			} else {
-				n = st.(*lang.Limit).N
-			}
-			c, err := x.count(n)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			skip[i] = c
 		}
 	}
-	limit := skip[len(steps)-1]
+	limit, err := x.count(pl.Steps[last].(*lang.Limit).N)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	var out []prow
 	if limit == 0 {
-		return out, names, passed, nil
+		return out, names, make([]int, last-first+2), nil
+	}
+	var passed []int
+	err = x.relayTo(func() (err error) {
+		passed, err = x.streamTo(pl.Steps[first:last], run, func(r prow) error {
+			out = append(out, r)
+			if len(out) == limit {
+				return errEnough
+			}
+			if len(out)%boundCheckEvery != 0 {
+				return nil
+			}
+			if err := x.budget.Hold(rowsBytes(len(out), len(r.vars))); err != nil {
+				return errAt(pl.Steps[last], "limit", "%v", err)
+			}
+			return nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return out, names, append(passed, len(out)), nil
+}
+
+// streamTo runs steps one row at a time on the rows run produces, passing
+// what comes out to sink, which may stop with errEnough. It returns how
+// many rows the source and then each step passed on.
+func (x *executor) streamTo(steps []lang.Step, run func(func(prow) error) error, sink func(prow) error) ([]int, error) {
+	passed := make([]int, len(steps)+1) // [0] is the source
+	skip := make([]int, len(steps))
+	for i, st := range steps {
+		if s, ok := st.(*lang.Skip); ok {
+			var err error
+			if skip[i], err = x.count(s.N); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var push func(i int, r prow) error
 	push = func(i int, r prow) error {
 		passed[i]++ // r reached step i
-		if i == len(steps)-1 {
-			out = append(out, r)
-			passed[i+1]++
-			if len(out) == limit {
-				return errEnough
-			}
-			return nil
+		if i == len(steps) {
+			return sink(r)
 		}
 		switch st := steps[i].(type) {
 		case *lang.Where:
@@ -131,10 +151,9 @@ func (x *executor) stream(pl *lang.Pipeline, run func(func(prow) error) error, n
 		}
 		return push(i+1, r)
 	}
-	err := run(func(r prow) error { return push(0, r) })
-	if err != nil && err != errEnough {
-		return nil, nil, nil, err
+	if err := run(func(r prow) error { return push(0, r) }); err != nil && err != errEnough {
+		return nil, err
 	}
 	// passed[i] is what reached step i: what the source or step i-1 passed on.
-	return out, names, passed, nil
+	return passed, nil
 }

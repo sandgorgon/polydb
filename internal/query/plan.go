@@ -1272,6 +1272,11 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 		}
 	}()
 	sorted := p.permuted || p.top != nil || p.rank != nil
+	passing := x.passing && sorted
+	if passing {
+		x.passing = false // the rows are collected before they pass
+		defer func() { x.passing = true }()
+	}
 	var out []srow
 	var walk func(i int, r srow) error
 	walk = func(i int, r srow) error {
@@ -1329,6 +1334,16 @@ func (x *executor) runPlan(pl *lang.Pipeline, p *plan, emit func(prow) error) er
 			return 0
 		})
 	}
+	if passing {
+		x.passing = true
+		n := rowsBytes(len(out), len(p.levels))
+		if err := x.budget.Reserve(n); err != nil {
+			return errAt(pl, "limit", "%v", err)
+		}
+		defer x.budget.Release(n)
+		x.bound = 0
+		x.budget.Hold(0)
+	}
 	for _, r := range out {
 		if err := pass(r); err != nil {
 			return err
@@ -1349,6 +1364,7 @@ func (x *executor) bindLevel(pl *lang.Pipeline, lv *level, r srow, id value.ID) 
 		vars[k] = v
 	}
 	vars[lv.kv.Var] = value.Ref{Target: id}
+	x.graph.bound, x.graph.boundKind = id, lv.kind
 	ids := slices.Clone(r.ids)
 	ids[lv.pos] = id
 	nr := srow{vars: vars, ids: ids, dirty: r.dirty}

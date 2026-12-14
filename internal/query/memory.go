@@ -31,6 +31,9 @@ func (x *executor) hold(n lang.Node, rows []prow) error {
 	size := x.graph.relBytes // relations the rows refer to (graph.rels)
 	for _, r := range rows {
 		size += rowSize(r.vars)
+		if r.aggs != nil {
+			size += r.aggs.bytes
+		}
 		for _, g := range r.group {
 			size += rowSize(g)
 		}
@@ -41,20 +44,24 @@ func (x *executor) hold(n lang.Node, rows []prow) error {
 	return nil
 }
 
-// bindRow charges one row a source bound, checking now and then.
+// bindRow charges one row a source bound, checking now and then. Rows
+// that only pass through (x.passing) aren't kept, so they aren't charged.
 func (x *executor) bindRow(n lang.Node, vars int) error {
-	if x.budget == nil || x.budget.Max <= 0 {
+	if x.budget == nil || x.budget.Max <= 0 || x.passing {
 		return nil
 	}
 	x.bound++
 	if x.bound%boundCheckEvery != 0 {
 		return nil
 	}
-	if err := x.budget.Hold(x.bound * (rowBytes + int64(vars)*varBytes)); err != nil {
+	if err := x.budget.Hold(rowsBytes(int(x.bound), vars)); err != nil {
 		return errAt(n, "limit", "%v", err)
 	}
 	return nil
 }
+
+// rowsBytes estimates what n rows of vars variables take.
+func rowsBytes(n, vars int) int64 { return int64(n) * (rowBytes + int64(vars)*varBytes) }
 
 func rowSize(row lang.Row) int64 {
 	n := int64(rowBytes)

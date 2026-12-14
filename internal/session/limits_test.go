@@ -55,12 +55,22 @@ func TestMemoryLimit(t *testing.T) {
 	s := userSession(t, eng, security.AdminUser)
 	ctx := context.Background()
 	began := time.Now()
-	_, err := s.Exec(ctx, `find P a, P b | show count()`, nil) // a million rows
+	_, err := s.Exec(ctx, `find P a, P b | sort a.n | show count()`, nil) // a million rows
 	if execCode(err) != "limit" || !strings.Contains(err.Error(), "max_memory") {
 		t.Fatalf("cross product: %v", err)
 	}
 	if d := time.Since(began); d > 5*time.Second {
 		t.Errorf("the cross product ran %s before stopping", d)
+	}
+	// Aggregates keep running totals, not rows, so they need little.
+	if got := sessionRows(t, s, `find P a, P b | where a.n < 300 | group by a.n % 3 as g | sort g | show g, count()`); got != "0 100000; 1 100000; 2 100000" {
+		t.Errorf("a cross product counted: %s", got)
+	}
+	// Unless what they hold is large: every value, or very many groups.
+	for _, q := range []string{`find P a, P b | show len(collect(a.s))`, `find P a, P b | group by a.n * 1000 + b.n as g | show count()`} {
+		if _, err := s.Exec(ctx, q, nil); execCode(err) != "limit" {
+			t.Errorf("%s: %v", q, err)
+		}
 	}
 	// Within the limit, the same statement works, and a statement that
 	// holds less than the limit is fine.

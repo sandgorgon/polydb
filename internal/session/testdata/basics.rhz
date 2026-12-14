@@ -168,3 +168,9 @@ find Task t | relate t ~follows~> @t1 | show t.name;
 // error syntax: last step
 find Task t, Person p | relate p ~assigned~> t;
 // error constraint
+
+// After a let that aggregates, the rows are gone.
+find Task t | let n = count() | show n;
+// => 3
+find Task t | let n = count() | show n, count();
+// error syntax: already reduced the rows to one

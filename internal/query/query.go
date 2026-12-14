@@ -73,7 +73,8 @@ type Context struct {
 	// the planner (tests compare the two).
 	NoPlanner bool
 	// NoStream runs every step to the end before the next, even before a
-	// limit (tests compare the two).
+	// limit, and aggregates each group's rows after collecting them
+	// (tests compare the two).
 	NoStream bool
 	// NoRank scores every match of a ranked search and sorts them all,
 	// instead of ranking them from the text index (tests compare the two).
@@ -229,6 +230,8 @@ type executor struct {
 
 	budget *lang.Budget // the statement's working memory (memory.go)
 	bound  int64        // rows bound since the last stage's count
+	// passing is set while rows are used one at a time, not kept.
+	passing bool
 
 	ends []*nodeEnd // what follow and match patterns reached
 }

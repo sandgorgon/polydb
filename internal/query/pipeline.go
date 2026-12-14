@@ -18,9 +18,16 @@ import (
 type prow struct {
 	vars  lang.Row
 	group []lang.Row
+	aggs  *groupAggs // or the group's aggregates, without its rows
 }
 
-func (r prow) frame() *lang.Frame { return &lang.Frame{Row: r.vars, Group: r.group} }
+func (r prow) frame() *lang.Frame {
+	f := &lang.Frame{Row: r.vars, Group: r.group}
+	if r.aggs != nil {
+		f.Aggs = r.aggs.by
+	}
+	return f
+}
 
 // with returns a copy of r's variables with name bound to v.
 func (r prow) with(name string, v value.Value) prow {
@@ -29,7 +36,7 @@ func (r prow) with(name string, v value.Value) prow {
 		vars = lang.Row{}
 	}
 	vars[name] = v
-	return prow{vars: vars, group: r.group}
+	return prow{vars: vars, group: r.group, aggs: r.aggs}
 }
 
 // query runs a pipeline and builds its result.
@@ -82,8 +89,41 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 		return nil, nil, 0, false, err
 	}
 	var rows []prow
-	streamed := -1 // the last step the stream ran, if it ran
-	if last, ok := x.streamUntil(pl, consumed); ok {
+	streamed := -1          // the last step the stream ran, if it ran
+	var collapsed lang.Step // the step whose aggregates have been worked out
+	if at, ok := x.aggregateAt(pl, consumed); ok {
+		g := x.newGrouper(pl, at)
+		g.relay = true
+		last := at - 1
+		var passed []int
+		err := x.relayTo(func() (err error) {
+			passed, err = x.streamTo(pl.Steps[consumed:at], run, g.add)
+			return err
+		})
+		if err != nil {
+			return nil, nil, 0, false, err
+		}
+		rows = g.out
+		if _, isGroupBy := pl.Steps[at].(*lang.GroupBy); isGroupBy {
+			last, names = at, g.names
+			passed = append(passed, len(rows))
+		} else {
+			collapsed, names = pl.Steps[at], nil
+		}
+		if err := x.hold(pl.Steps[at], rows); err != nil {
+			return nil, nil, 0, false, err
+		}
+		if x.ctx.Trace != nil {
+			x.ctx.Trace(nil, passed[0], time.Since(began))
+			for i := 0; i < consumed; i++ {
+				x.ctx.Trace(pl.Steps[i], passed[0], 0)
+			}
+			for i := consumed; i <= last; i++ {
+				x.ctx.Trace(pl.Steps[i], passed[i-consumed+1], -1)
+			}
+		}
+		streamed = max(last, consumed-1)
+	} else if last, ok := x.streamUntil(pl, consumed); ok {
 		var passed []int
 		if rows, names, passed, err = x.stream(pl, run, names, consumed, last); err == nil {
 			err = x.hold(pl.Steps[last], rows)
@@ -125,9 +165,11 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 			continue
 		}
 		began = time.Now()
-		if x.info.Grouped[st] {
-			rows = []prow{collapse(rows)}
-			names = nil
+		if x.info.Grouped[st] && st != collapsed {
+			rows, names, err = x.group(pl, i, rows)
+			if err != nil {
+				return nil, nil, 0, false, err
+			}
 		}
 		switch st := st.(type) {
 		case *lang.Where:
@@ -147,11 +189,7 @@ func (x *executor) pipeline(pl *lang.Pipeline) ([]prow, []string, int, bool, err
 			}
 			names = appendNew(names, st.Name)
 		case *lang.GroupBy:
-			rows, err = x.groupBy(st, rows)
-			names = nil
-			for _, k := range st.Keys {
-				names = append(names, k.Name)
-			}
+			rows, names, err = x.group(pl, i, rows)
 		case *lang.Sort:
 			err = x.sort(st, rows)
 		case *lang.Distinct:
@@ -225,16 +263,6 @@ func patternNames(st *lang.Follow) []string {
 		out = append(out, e.Var)
 	}
 	return append(out, st.PathVar)
-}
-
-// collapse makes the whole stream one group, for aggregates without a
-// group by.
-func collapse(rows []prow) prow {
-	g := make([]lang.Row, len(rows))
-	for i, r := range rows {
-		g[i] = r.vars
-	}
-	return prow{vars: lang.Row{}, group: g}
 }
 
 // ===== Source =====
@@ -493,37 +521,6 @@ func (x *executor) evalAllLazy(es []lang.Expr, r prow) ([]value.Value, error) {
 		if out[i], err = x.evalLazy(e, r.frame()); err != nil {
 			return nil, err
 		}
-	}
-	return out, nil
-}
-
-func (x *executor) groupBy(st *lang.GroupBy, rows []prow) ([]prow, error) {
-	exprs := make([]lang.Expr, len(st.Keys))
-	for i, k := range st.Keys {
-		exprs[i] = k.Expr
-	}
-	var out []prow
-	index := map[string]int{}
-	for _, r := range rows {
-		ks, err := x.evalAllLazy(exprs, r)
-		if err != nil {
-			return nil, err
-		}
-		key, err := rowKey(st, ks)
-		if err != nil {
-			return nil, err
-		}
-		i, ok := index[key]
-		if !ok {
-			vars := lang.Row{}
-			for j, k := range st.Keys {
-				vars[k.Name] = ks[j]
-			}
-			i = len(out)
-			index[key] = i
-			out = append(out, prow{vars: vars})
-		}
-		out[i].group = append(out[i].group, r.vars)
 	}
 	return out, nil
 }

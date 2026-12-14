@@ -42,6 +42,8 @@ type Tx struct {
 	blobSync      []blob.Loc // chunks to sync before committing
 	commitSeq     *uint64    // set to the commit's sequence number
 	purged        []Purge    // histories purged, for the log once committed
+
+	cursors map[string]*txn.Cursor // getNear
 }
 
 // Catalog returns the catalog as this transaction sees it, including its
@@ -164,6 +166,30 @@ func (tx *Tx) timeNow() value.Time {
 
 func (tx *Tx) get(k []byte) ([]byte, bool, error) {
 	v, ok, err := tx.t.Get(k)
+	if err != nil {
+		return nil, false, wrap(CodeInternal, err)
+	}
+	return v, ok, nil
+}
+
+// maxCursors bounds the cursors a transaction keeps.
+const maxCursors = 16
+
+// getNear is get for keys often read in ascending order: entity headers
+// (name "") and one field of entity after entity.
+func (tx *Tx) getNear(name string, k []byte) ([]byte, bool, error) {
+	c, ok := tx.cursors[name]
+	if !ok {
+		if len(tx.cursors) >= maxCursors {
+			return tx.get(k)
+		}
+		if tx.cursors == nil {
+			tx.cursors = map[string]*txn.Cursor{}
+		}
+		c = tx.t.Cursor()
+		tx.cursors[name] = c
+	}
+	v, ok, err := c.Get(k)
 	if err != nil {
 		return nil, false, wrap(CodeInternal, err)
 	}

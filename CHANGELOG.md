@@ -24,6 +24,13 @@ of release may change is in [compatibility](docs/compatibility.md).
   B again for every A: 200 rows against 200,000 take 1.6 s, where it took
   36 s and then failed. `explain` says `match … by hash`. An index is
   still better when few rows are wanted.
+- **Totals and filtered scans are 2–3× faster**, and need far less
+  memory. Fields read in entity order come from one pass over the data
+  instead of a lookup each, and aggregates keep running totals, not the
+  rows. Over a million entities, `show sum(b.n), avg(b.n)` takes 2.3 s
+  instead of 8.3, and a `group by` into 1,000 groups 4.1 instead of 9.7.
+  A cross product that is only counted now runs instead of reaching the
+  memory limit: set `statement-timeout` to bound long statements.
 - **Rows a `where` drops no longer count** against the statement's
   memory, so a long scan or join that keeps little doesn't fail with
   `limit`.
@@ -38,6 +45,10 @@ of release may change is in [compatibility](docs/compatibility.md).
   an entity (`follow p ~mentions~> x`) matches nothing, which looked like
   missing data. The result now has a warning that says to write
   `x.title`.
+- Using an aggregate after a `let` that had already aggregated the rows
+  (`let n = count() | show n, count()`) made the checker panic: a program
+  embedding PolyDB could crash, and a server answered `internal`. It is
+  now a `syntax` error that says what to write.
 - The spec named a function that isn't public for adding base document
   formats in Go: it is `value.RegisterFormat`. The embedding guide now
   says that a `null` scanned into an `any` is `value.Null`, not `nil`.

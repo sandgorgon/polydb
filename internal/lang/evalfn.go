@@ -611,68 +611,109 @@ func pow(e *Call, x, y value.Value) (value.Value, error) {
 
 // ===== Aggregates =====
 
-// aggregate evaluates an aggregate over the rows of the current group.
-// Nulls are skipped; over no values, count gives 0 and the others null.
-func (ev *Evaluator) aggregate(e *Call, f *Frame) (value.Value, error) {
-	var vals []value.Value
-	for _, r := range f.Group {
-		if len(e.Args) == 0 {
-			vals = append(vals, value.Bool(true))
-			continue
+// IsAggregate reports whether e calls an aggregate, such as sum(p.age).
+func IsAggregate(e Expr) bool {
+	c, ok := e.(*Call)
+	return ok && isAggCall(c)
+}
+
+// An Agg is an aggregate being worked out a row at a time. It keeps a
+// running result, so the rows needn't be kept: only collect and
+// collect_set hold their values. An error is kept for Result, so one
+// in a group that is never shown does no harm.
+type Agg struct {
+	call *Call
+	n    int           // the values that weren't null
+	acc  value.Value   // sum, avg: the sum; min, max: the best
+	vals []value.Value // collect, collect_set
+	err  error
+}
+
+// NewAgg returns an aggregate over no rows.
+func NewAgg(call *Call) *Agg { return &Agg{call: call} }
+
+// Add counts a row in. It returns the value the aggregate now holds on
+// to because of it, if any (collect and collect_set).
+func (a *Agg) Add(ev *Evaluator, f *Frame) value.Value {
+	if a.err != nil {
+		return nil
+	}
+	v, err := a.add(ev, f)
+	a.err = err
+	return v
+}
+
+func (a *Agg) add(ev *Evaluator, f *Frame) (value.Value, error) {
+	e := a.call
+	if len(e.Args) == 0 {
+		a.n++
+		return nil, nil
+	}
+	eval := ev.Eval
+	switch e.Name {
+	case "count", "min", "max":
+		eval = ev.EvalLazy // counting and comparing don't load
+	}
+	v, err := eval(e.Args[0], f)
+	if err != nil || value.IsNull(v) {
+		return nil, err
+	}
+	a.n++
+	switch e.Name {
+	case "count":
+	case "collect", "collect_set":
+		a.vals = append(a.vals, v)
+		return v, nil
+	case "min", "max":
+		if a.acc == nil {
+			a.acc = v
+			break
 		}
-		eval := ev.Eval
-		switch e.Name {
-		case "count", "min", "max":
-			eval = ev.EvalLazy // counting and comparing don't load
+		if !sameGroup(a.acc, v) {
+			return nil, runErr(e, "type", "%s can't compare %s with %s", e.Name, typeName(a.acc), typeName(v))
 		}
-		v, err := eval(e.Args[0], &Frame{Row: r, Target: f.Target, HasTarget: f.HasTarget})
+		c, err := ev.Order(e, v, a.acc)
 		if err != nil {
 			return nil, err
 		}
-		if !value.IsNull(v) {
-			vals = append(vals, v)
+		if e.Name == "min" && c < 0 || e.Name == "max" && c > 0 {
+			a.acc = v
 		}
+	case "sum", "avg":
+		if a.acc == nil {
+			a.acc = v
+			break
+		}
+		a.acc, err = arithValues(e, "+", a.acc, v)
+		return nil, err
+	}
+	return nil, nil
+}
+
+// Result returns the aggregate over the rows added. Nulls are skipped;
+// over no values, count gives 0, collect nothing, and the others null.
+func (a *Agg) Result() (value.Value, error) {
+	e := a.call
+	if a.err != nil {
+		return nil, a.err
 	}
 	switch e.Name {
 	case "count":
-		return value.Int(len(vals)), nil
+		return value.Int(a.n), nil
 	case "collect":
-		return built(value.NewList(vals...))
+		return built(value.NewList(a.vals...))
 	case "collect_set":
-		return built(value.NewSet(vals...))
+		return built(value.NewSet(a.vals...))
 	}
-	if len(vals) == 0 {
+	if a.n == 0 {
 		return value.Null, nil
 	}
 	switch e.Name {
-	case "min", "max":
-		best := vals[0]
-		for _, v := range vals[1:] {
-			if !sameGroup(best, v) {
-				return nil, runErr(e, "type", "%s can't compare %s with %s", e.Name, typeName(best), typeName(v))
-			}
-			c, err := ev.Order(e, v, best)
-			if err != nil {
-				return nil, err
-			}
-			if e.Name == "min" && c < 0 || e.Name == "max" && c > 0 {
-				best = v
-			}
-		}
-		return best, nil
-	case "sum", "avg":
-		sum := vals[0]
-		for _, v := range vals[1:] {
-			var err error
-			if sum, err = arithValues(e, "+", sum, v); err != nil {
-				return nil, err
-			}
-		}
-		if e.Name == "sum" {
-			return sum, nil
-		}
-		n := int64(len(vals))
-		switch s := sum.(type) {
+	case "min", "max", "sum":
+		return a.acc, nil
+	case "avg":
+		n := int64(a.n)
+		switch s := a.acc.(type) {
 		case value.Float:
 			return value.NewFloat(s.Go() / float64(n)), nil
 		case value.Duration:
@@ -680,9 +721,25 @@ func (ev *Evaluator) aggregate(e *Call, f *Frame) (value.Value, error) {
 		case value.Int, value.BigInt, value.Decimal:
 			return decimalOp(e, "/", toDecimal(s), value.DecimalFromInt(n))
 		}
-		return nil, runErr(e, "type", "avg needs numbers or durations, not %s", typeName(sum))
+		return nil, runErr(e, "type", "avg needs numbers or durations, not %s", typeName(a.acc))
 	}
 	return nil, runErr(e, "not_found", "no aggregate %s", e.Name)
+}
+
+// aggregate evaluates an aggregate over the current group: worked out
+// already, or from the group's rows.
+func (ev *Evaluator) aggregate(e *Call, f *Frame) (value.Value, error) {
+	a, ok := f.Aggs[e]
+	if !ok {
+		if f.Aggs != nil {
+			return nil, runErr(e, "internal", "evaluator: aggregate %s wasn't worked out", FormatExpr(e))
+		}
+		a = NewAgg(e)
+		for _, r := range f.Group {
+			a.Add(ev, &Frame{Row: r, Target: f.Target, HasTarget: f.HasTarget})
+		}
+	}
+	return a.Result()
 }
 
 // ===== Casts =====

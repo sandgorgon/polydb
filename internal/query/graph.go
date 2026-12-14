@@ -35,6 +35,11 @@ type graph struct {
 	hidden   map[value.ID]bool // entities the user can't read
 	access   Access
 	scoring  scoring
+
+	// bound is the entity a plan bound last, and its kind: one the user
+	// may read, so the first field read needn't look the entity up.
+	bound     value.ID
+	boundKind *model.Kind
 }
 
 // part is what has been read of an entity one field at a time: its kind
@@ -98,6 +103,7 @@ func (g *graph) reset() {
 	clear(g.rels)
 	g.relBytes = 0
 	clear(g.hidden)
+	g.boundKind = nil
 }
 
 // relation reads a relation, from the cache when a follow bound it.
@@ -259,6 +265,15 @@ func (g *graph) Field(id value.ID, name string) (value.Value, bool, error) {
 			return value.Null, false, nil
 		}
 		return v, true, nil
+	}
+	if g.boundKind != nil && g.bound == id {
+		v, err := g.tx.FieldValue(id, g.boundKind, name)
+		if err != nil {
+			return nil, false, err
+		}
+		g.markSeen(id, g.boundKind)
+		g.last = lastField{id: id, name: name, v: v}
+		return found(v)
 	}
 	kind, v, isEntity, err := g.tx.EntityField(id, name)
 	if err != nil {

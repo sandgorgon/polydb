@@ -142,6 +142,8 @@ type Txn struct {
 	pendSorted bool
 	guards     []span              // guarded ranges
 	points     map[string]struct{} // guarded single keys
+
+	cursors []*Cursor
 }
 
 // Seq returns the sequence number of the snapshot the transaction reads.
@@ -353,6 +355,7 @@ func (t *Txn) Rollback() {
 		return
 	}
 	t.done = true
+	t.closeCursors()
 	t.snap.Release()
 	t.m.mu.Lock()
 	t.m.finish(t)
@@ -376,6 +379,7 @@ func (t *Txn) Commit() (uint64, error) {
 		return seq, nil
 	}
 	t.done = true
+	t.closeCursors()
 	defer t.snap.Release()
 
 	var b storage.Batch
