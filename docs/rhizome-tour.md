@@ -427,11 +427,18 @@ find Person p
 
 ## Changing data with a query
 
-A query can end with `update`, `delete`, `unrelate`, `push` or `pop`,
-which then applies to every row:
+A query can end with `update`, `delete`, `relate`, `unrelate`, `push`
+or `pop`, which then applies to every row:
 
 ```rhizome
 find Person p | where p.tags has "eng" | update p set tags ++= {"tech"};
+```
+
+`relate` links the entities of each row, for example to turn a
+reference into a relation:
+
+```rhizome
+find Person p | where p.boss is not null | let b = p.boss | relate p ~reports_to~> b;
 ```
 
 This is the usual way to change many entities at once. Run it with

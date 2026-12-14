@@ -684,6 +684,9 @@ func (x *executor) dataStep(st *lang.DataStep, rows []prow) ([]prow, int, bool, 
 			n, err = x.delete(s, r.vars)
 		case *lang.PurgeHistory:
 			n, err = x.purge(s, r.vars)
+		case *lang.Relate:
+			_, err = x.relate(s, r.vars)
+			n = 1
 		case *lang.Unrelate:
 			n, err = x.unrelate(s, r.vars)
 		case *lang.Push:

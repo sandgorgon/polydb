@@ -138,3 +138,33 @@ find @m1 as x | follow x ~cites~> Person y | show y.name;
 relate @m1 ~cites~> @m2;
 find @m1 as x | follow x ~cites~> y | show y.title;
 // => "two"
+
+// relate as a pipeline's last step, for every row.
+define kind Task { name: text, owner_email: text, after: ref<Task>? };
+define relation assigned from Task to Person { why: text?, at: date? };
+create Task @t1 { name: "t1", owner_email: "c@x.io" };
+create Task @t2 { name: "t2", owner_email: "b@x.io", after: @t1 };
+create Task @t3 { name: "t3", owner_email: "nobody@x.io" };
+find Task t, Person p | where t.owner_email = p.email | relate t ~assigned{why: "owns " ++ t.name}~> p;
+// affected: 2
+find Task t | follow t ~assigned r~> p | sort t.name | show t.name, p.name, r.why;
+// => "t1" | "Carol" | "owns t1"
+// => "t2" | "Bob" | "owns t2"
+// A reference becomes a relation.
+find Task t | where t.after is not null | let b = t.after | relate t ~follows~> b;
+// affected: 1
+find @t2 as t | follow t ~follows~> x | show x.name;
+// => "t1"
+find Task t | where t.name = "none" | relate t ~follows~> @t1;
+// affected: 0
+find Task t | relate t <~follows~ @t3;
+// affected: 3
+find @t3 as t | follow t ~follows~> x | sort x.name | show x.name;
+// => "t1"
+// => "t2"
+find Task t | relate t ~follows~> @t1 as @r;
+// error syntax: can't name the relation
+find Task t | relate t ~follows~> @t1 | show t.name;
+// error syntax: last step
+find Task t, Person p | relate p ~assigned~> t;
+// error constraint

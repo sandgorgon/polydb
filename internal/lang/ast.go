@@ -575,7 +575,7 @@ type UnionStep struct {
 // DataStep ends a pipeline with a data change applied to every row.
 type DataStep struct {
 	At
-	Stmt Stmt // *Update, *Delete, *PurgeHistory, *Unrelate, *Push or *Pop
+	Stmt Stmt // *Update, *Delete, *PurgeHistory, *Relate, *Unrelate, *Push or *Pop
 }
 
 // ===== Graph patterns =====

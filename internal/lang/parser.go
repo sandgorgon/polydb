@@ -1716,12 +1716,12 @@ func (p *parser) step() (Step, error) {
 			return nil, err
 		}
 		return &UnionStep{at, sub}, p.expect(")")
-	case t.Is("update"), t.Is("delete"), t.Is("unrelate"), t.Is("push"), t.Is("pop"), t.IsWord("purge"):
+	case t.Is("update"), t.Is("delete"), t.Is("relate"), t.Is("unrelate"), t.Is("push"), t.Is("pop"), t.IsWord("purge"):
 		s, err := p.statement()
 		return &DataStep{at, s}, err
 	}
 	words := []string{"where", "follow", "match", "let", "group", "having", "sort", "distinct", "skip", "limit",
-		"show", "bind", "union", "update", "delete", "purge", "unrelate", "push", "pop"}
+		"show", "bind", "union", "update", "delete", "purge", "relate", "unrelate", "push", "pop"}
 	if t.Kind == Ident || t.Kind == Keyword {
 		if s := model.Suggest(strings.ToLower(t.Text), words); s != "" {
 			return nil, syntaxErr(t.Pos, "unknown pipeline step %s (did you mean %s?)", t.Text, s)

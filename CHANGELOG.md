@@ -12,6 +12,10 @@ of release may change is in [compatibility](docs/compatibility.md).
   giving a row for every path; `follow shortest path r = …` binds the
   path, and `match shortest path r = a ~knows*~> b` finds one between two
   variables. `*` has no depth limit here.
+- **`relate` as a pipeline's last step** links the entities of every row:
+  `find Task t, Person p | where t.email = p.email | relate t ~assigned~> p`.
+  A variable holding a reference (`let b = p.boss`) now names the entity
+  it refers to in data steps.
 
 ### Fixed
 

@@ -271,6 +271,11 @@ func (c *checker) dataStep(st *DataStep, sc *scope) (string, error) {
 		return "delete", c.stmt(s, sc)
 	case *PurgeHistory:
 		return "purge", c.stmt(s, sc)
+	case *Relate:
+		if s.Handle != "" {
+			return "", errAt(s.P, "syntax", "relate in a pipeline runs for every row, so it can't name the relation @%s", s.Handle)
+		}
+		return "relate", c.relate(s, sc)
 	case *Unrelate:
 		return "unrelate", c.unrelate(s, sc)
 	case *Push:

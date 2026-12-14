@@ -857,6 +857,9 @@ func (c *checker) target(e Expr, sc *scope) (Static, error) {
 		if !ok {
 			return Static{}, errAt(e.P, "not_found", "no variable %s%s", e.Name, didYouMean(e.Name, sc.order))
 		}
+		if r := value.Required(t.asValue()); t.Form == FormValue && (r.Code == value.CodeRef || r.Code == value.CodeID) {
+			t = Static{Form: FormNode} // let b = t.boss: the entity it refers to
+		}
 		if t.Form == FormValue || t.Form == FormPath {
 			return Static{}, typeErr(e.P, "%s is %s, not an entity or relation", e.Name, t)
 		}

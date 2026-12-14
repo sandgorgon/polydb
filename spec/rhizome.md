@@ -455,7 +455,12 @@ find Person p | where p.age > 120 | update p set ::labels ++= {"check_age"};
 find Person p | where p::labels has "spam" | delete p;
 find Person p | follow p ~knows r~> Person f | where r.since < 1990 | unrelate r;
 find Worker w | where w.idle | pop w.jobs as job | show w.name, job;
+find Task t, Person p | where t.email = p.email | relate t ~assigned{by: "import"}~> p;
+find Person p | where p.boss is not null | let b = p.boss | relate p ~reports_to~> b;
 ```
+
+- `relate` creates one relation per row, and another one if it is run again. It can't name the relation (`as @handle`), since there may be many.
+- In a pipeline, a variable holding a reference or an ID (`let b = p.boss`) names the entity it refers to. Written directly, `p.boss` means the field itself (§6.4), not the entity.
 
 ---
 
@@ -490,7 +495,7 @@ find Person p in [@alice, @bob]
 | `show <expr> [as name], …` | choose output columns | `\| show p.name, f.name as friend` |
 | `bind <var> as @handle` | save exactly one result to a session handle | `\| bind p as @alice` |
 | `union ( <pipeline> )` | add rows from another pipeline | `\| union (find Bot b \| show b.name)` |
-| `update`, `delete`, `unrelate`, `pop`, `push` | data changes (§6.6) | |
+| `update`, `delete`, `relate`, `unrelate`, `pop`, `push` | data changes (§6.6) | |
 
 If there is no `show`, the output is every bound variable. Entities are shown with their ID, kind and all fields.
 
@@ -953,7 +958,7 @@ kind_var       = [ ident ] ident ;                      (* [Kind] variable *)
 
 step           = "where" expr
                | "follow" [ "shortest" ] [ "path" ident "=" ] pattern
-               | "match"  [ "path" ident "=" ] pattern
+               | "match"  [ "shortest" ] [ "path" ident "=" ] pattern
                | "let" ident "=" expr
                | "group" "by" expr "as" ident { "," expr "as" ident }
                | "having" expr
@@ -964,7 +969,7 @@ step           = "where" expr
                | "show" show_item { "," show_item }
                | "bind" ident "as" handle
                | "union" "(" pipeline ")"
-               | update_stmt | delete_stmt | purge_stmt | unrelate_stmt | push_stmt | pop_stmt ;
+               | update_stmt | delete_stmt | purge_stmt | relate_stmt | unrelate_stmt | push_stmt | pop_stmt ;
 sort_key       = expr [ "asc" | "desc" ] ;
 show_item      = expr [ "as" ident ] ;
 
@@ -1059,7 +1064,7 @@ These are checked after parsing:
 - **`relate`** edges must name exactly one relation type and can't have a variable or depth (`~knows{since: 2019}~>` is fine, `~knows*2~>` isn't).
 - **Patterns in `follow`** must start at an already-bound variable or handle. Patterns in `match` must share at least one bound variable with the rows so far (otherwise `explain` warns of a cross product).
 - **Steps after `group by`** may only use the group names and aggregates.
-- **A data step** (`update`, `delete`, `unrelate`, `push`, `pop`) ends the pipeline, except `pop … as`, which may be followed by `show`.
+- **A data step** (`update`, `delete`, `relate`, `unrelate`, `push`, `pop`) ends the pipeline, except `pop … as`, which may be followed by `show`.
 - **`target` as a bare `ident`** is only valid inside a pipeline, where it names a variable.
 - **`grant` and `revoke`:** if a list is followed by `on`, it's a list of permissions; otherwise it's a role.
 - **`->@name`:** after `->`, `@name` is an XML attribute step, not a session handle. Steps must be valid for the document's format (§8.6); for derived formats this is checked before the query runs.
